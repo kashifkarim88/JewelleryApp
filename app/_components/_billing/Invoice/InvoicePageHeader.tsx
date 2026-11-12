@@ -5,6 +5,7 @@ interface InvoicePageHeaderProps {
     customer: ClientProfile;
     pageItems: ProcessedCartItem[];
     billSerialNumber: string;
+    orderNumber: string;
     formattedDate: string;
     getItemRate: (item: ProcessedCartItem) => number;
     formatCurrency: (value: number) => string;
@@ -14,6 +15,7 @@ export const InvoicePageHeader = ({
     customer,
     pageItems,
     billSerialNumber,
+    orderNumber,
     formattedDate,
     getItemRate,
     formatCurrency,
@@ -74,10 +76,11 @@ export const InvoicePageHeader = ({
                             {customer?.seller || "N/A"}
                         </span>
                     </p>
+
                     <p className="text-[8.5px]">
-                        Bill No:{" "}
+                        Order No:{" "}
                         <span className="font-semibold">
-                            {billSerialNumber || "N/A"}
+                            {orderNumber || "N/A"}
                         </span>
                     </p>
 
@@ -95,6 +98,10 @@ export const InvoicePageHeader = ({
 
                     <p className="font-extrabold text-zinc-900 text-[8px] uppercase tracking-wider">
                         Live Invoice Metal Rates Lookup
+                    </p>
+
+                    <p>
+                        Rate per tola (11.664)
                     </p>
 
                     <span className="inline-block w-1.5 h-1.5 bg-emerald-500 rounded-full"></span>
@@ -115,6 +122,7 @@ export const InvoicePageHeader = ({
                         )
                         .map((item, idx) => {
                             const computedRate = getItemRate(item);
+
                             return (
                                 <div
                                     key={idx}
@@ -126,6 +134,7 @@ export const InvoicePageHeader = ({
                                                 ? item.carat || "Gold"
                                                 : item.metal}
                                         </span>
+
                                         <span className="text-[7.5px] font-medium text-zinc-400 lowercase tracking-tight">
                                             ({item.metal || "Gold"})
                                         </span>

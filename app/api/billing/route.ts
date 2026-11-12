@@ -75,6 +75,7 @@ export async function POST(request: Request) {
             exchangeValue,
             advancePaid,
             finalTotal,
+            orderNumber,
             items,
         } = body;
 
@@ -345,6 +346,12 @@ export async function POST(request: Request) {
                                 sellerName === undefined
                                 ? null
                                 : String(sellerName),
+                        orderNumber:
+                            orderNumber === null ||
+                                orderNumber === undefined ||
+                                orderNumber === ""
+                                ? null
+                                : String(orderNumber),
 
                         discount: toDecimal(discount),
 

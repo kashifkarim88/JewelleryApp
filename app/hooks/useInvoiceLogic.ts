@@ -36,6 +36,7 @@ export interface PrintConfig {
     items: CartItem[];
     isSingle: boolean;
     billSerialNumber: string;
+    orderNumber: string;
 }
 
 export function useInvoiceLogic() {
@@ -55,20 +56,17 @@ export function useInvoiceLogic() {
     const [localFetching, setLocalFetching] = useState(false);
     const [isPrinting, setIsPrinting] = useState(false);
 
+    // NEW: Manual Order Number state
+    const [orderNumber, setOrderNumber] = useState("");
+
     /*
      * Prevent multiple Print clicks from creating
      * multiple API requests / print dialogs.
-     *
-     * This is a ref instead of state because refs update
-     * immediately and don't wait for a React render.
      */
     const printLockRef = useRef(false);
 
     /*
      * Once a print operation succeeds, keep its operation ID.
-     *
-     * This gives us an additional layer of protection
-     * against accidentally submitting the same operation twice.
      */
     const printOperationIdRef = useRef<string | null>(null);
 
@@ -405,8 +403,6 @@ export function useInvoiceLogic() {
 
     /*
      * Generate a stable ID for THIS print operation.
-     *
-     * crypto.randomUUID() is available in modern browsers.
      */
     const createPrintOperationId = () => {
         return crypto.randomUUID();
@@ -414,12 +410,6 @@ export function useInvoiceLogic() {
 
     /*
      * Generate a bill serial number.
-     *
-     * This is currently generated on the client because
-     * your Bill model requires billSerialNumber.
-     *
-     * Later, if you already have an existing bill-number
-     * system, we can connect this to that system instead.
      */
     const createBillSerialNumber = () => {
         const timestamp = Date.now();
@@ -441,10 +431,6 @@ export function useInvoiceLogic() {
         items: CartItem[],
         isSingle: boolean
     ) => {
-        /*
-         * Ignore every additional click while the current
-         * print operation is being processed.
-         */
         if (printLockRef.current) {
             console.log(
                 "[PRINT] Duplicate print click ignored."
@@ -461,9 +447,6 @@ export function useInvoiceLogic() {
             return;
         }
 
-        /*
-         * Customer validation.
-         */
         if (
             !billing.customer.name.trim() ||
             !billing.customer.phone.trim()
@@ -475,17 +458,11 @@ export function useInvoiceLogic() {
             return;
         }
 
-        /*
-         * Lock immediately.
-         */
         printLockRef.current = true;
         setIsPrinting(true);
 
         setErrorMessage(null);
 
-        /*
-         * Create one operation ID for this print.
-         */
         const printOperationId =
             printOperationIdRef.current ||
             createPrintOperationId();
@@ -493,21 +470,13 @@ export function useInvoiceLogic() {
         printOperationIdRef.current =
             printOperationId;
 
-        /*
-         * Each actual print operation gets its own bill
-         * serial number.
-         */
         const billSerialNumber =
             createBillSerialNumber();
 
-        try {
-            /*
-             * ------------------------------------------
-             * Prepare items exactly using the existing
-             * billing calculations.
-             * ------------------------------------------
-             */
+        // Capture the current Order Number for this bill.
+        const currentOrderNumber = orderNumber.trim();
 
+        try {
             const preparedItems = items.map(
                 (item) => {
                     const itemTotal =
@@ -522,21 +491,12 @@ export function useInvoiceLogic() {
 
                     return {
                         ...item,
-
                         itemTotal,
-
                         stonesTotal,
                     };
                 }
             );
 
-            /*
-             * ------------------------------------------
-             * SINGLE ITEM PRINT
-             * ------------------------------------------
-             *
-             * The single item becomes its own bill.
-             */
             let billFinalTotal: number;
 
             let billDiscount: number;
@@ -548,21 +508,12 @@ export function useInvoiceLogic() {
                 const singleItem =
                     preparedItems[0];
 
-                /*
-                 * Single-item bill uses only this
-                 * item's discount and advance.
-                 *
-                 * Invoice-level discount/exchange/
-                 * advance are NOT copied from the
-                 * complete cart.
-                 */
                 billDiscount =
                     Number(
                         singleItem.discount || 0
                     );
 
                 billExtraDiscount = 0;
-
                 billExchangeValue = 0;
 
                 billAdvance =
@@ -575,12 +526,6 @@ export function useInvoiceLogic() {
                         singleItem.itemTotal || 0
                     );
             } else {
-                /*
-                 * --------------------------------------
-                 * COMPLETE INVOICE
-                 * --------------------------------------
-                 */
-
                 billDiscount =
                     Number(
                         billing.itemDiscountsSum
@@ -608,9 +553,7 @@ export function useInvoiceLogic() {
             }
 
             /*
-             * ------------------------------------------
-             * Send billing snapshot to API
-             * ------------------------------------------
+             * Send billing snapshot to API.
              */
             const response = await fetch(
                 "/api/billing",
@@ -624,8 +567,10 @@ export function useInvoiceLogic() {
 
                     body: JSON.stringify({
                         printOperationId,
-
                         billSerialNumber,
+
+                        // NEW: Send manual Order Number.
+                        orderNumber: currentOrderNumber || null,
 
                         customer: {
                             name:
@@ -639,23 +584,12 @@ export function useInvoiceLogic() {
                             billing.customer.seller?.trim() ||
                             null,
 
-                        discount:
-                            billDiscount,
-
-                        extraDiscount:
-                            billExtraDiscount,
-
-                        exchangeValue:
-                            billExchangeValue,
-
-                        advancePaid:
-                            billAdvance,
-
-                        finalTotal:
-                            billFinalTotal,
-
-                        items:
-                            preparedItems,
+                        discount: billDiscount,
+                        extraDiscount: billExtraDiscount,
+                        exchangeValue: billExchangeValue,
+                        advancePaid: billAdvance,
+                        finalTotal: billFinalTotal,
+                        items: preparedItems,
                     }),
                 }
             );
@@ -663,11 +597,6 @@ export function useInvoiceLogic() {
             const result =
                 await response.json();
 
-            /*
-             * API/database failed.
-             *
-             * DO NOT PRINT.
-             */
             if (!response.ok || !result.success) {
                 throw new Error(
                     result.error ||
@@ -675,42 +604,32 @@ export function useInvoiceLogic() {
                 );
             }
 
-            /*
-             * ------------------------------------------
-             * Database successfully saved.
-             * ------------------------------------------
-             */
-
             console.log(
                 "[PRINT] Bill saved successfully:",
-                result.billSerialNumber
+                result.billSerialNumber,
+                result.orderNumber
             );
 
-            /*
-             * Now show the print preview data.
-             *
-             * This happens ONLY after successful
-             * database saving.
-             */
             const savedBillSerialNumber =
                 result.billSerialNumber ||
                 result.bill_serial_number ||
                 billSerialNumber;
 
+            /*
+             * Save both numbers for PrintInvoice.
+             */
             setPrintData({
                 items,
                 isSingle,
                 billSerialNumber: savedBillSerialNumber,
+
+                // NEW: Use the API's saved value.
+                orderNumber:
+                    result.orderNumber ??
+                    currentOrderNumber,
             });
 
-            /*
-             * Give React time to render PrintInvoice
-             * with the new printData.
-             */
             setTimeout(() => {
-                /*
-                 * Final safety check.
-                 */
                 if (!printLockRef.current) {
                     return;
                 }
@@ -718,23 +637,9 @@ export function useInvoiceLogic() {
                 window.print();
                 setIsPrinting(false);
 
-                /*
-                 * The print operation is now complete.
-                 * Unlock immediately so another item can
-                 * be printed without reloading the page.
-                 *
-                 * This is especially important for single-item
-                 * printing: item 1 can be printed, deleted,
-                 * and then item 2 or items 2+3 can be printed.
-                 */
                 printLockRef.current = false;
                 printOperationIdRef.current = null;
 
-                /*
-                 * Only complete invoices ask whether
-                 * the user wants to clear the current
-                 * billing session.
-                 */
                 if (
                     !isSingle &&
                     items.length > 0
@@ -757,14 +662,6 @@ export function useInvoiceLogic() {
                 error
             );
 
-            /*
-             * IMPORTANT:
-             *
-             * If database saving fails, we unlock the
-             * button so the user can try again.
-             *
-             * We do NOT call window.print().
-             */
             printLockRef.current = false;
             setIsPrinting(false);
 
@@ -788,17 +685,15 @@ export function useInvoiceLogic() {
 
             setErrorMessage(null);
 
-            /*
-             * A cleared invoice is a new billing session,
-             * so allow a new print operation.
-             */
-            printOperationIdRef.current =
-                null;
+            printOperationIdRef.current = null;
 
             printLockRef.current = false;
             setIsPrinting(false);
 
             setPrintData(null);
+
+            // NEW: Clear the Order Number with the bill session.
+            setOrderNumber("");
         }
     };
 
@@ -834,5 +729,9 @@ export function useInvoiceLogic() {
         handlePrint,
 
         handleClearAll,
+
+        // NEW: Expose Order Number state to InvoicePage.
+        orderNumber,
+        setOrderNumber,
     };
-} 
+}

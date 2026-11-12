@@ -14,6 +14,8 @@ export const BillingSummary = ({
     advance,
     setAdvance,
     finalTotal,
+    orderNumber,
+    setOrderNumber,
     onPrintFull
 }: any) => {
 
@@ -108,6 +110,12 @@ export const BillingSummary = ({
 
                     {/* MANUAL INPUTS */}
                     <div className="space-y-4 pt-2">
+                        <FullInput
+                            label="Order Number"
+                            value={orderNumber}
+                            placeholder="Enter order number..."
+                            onChange={(v: any) => setOrderNumber(v)}
+                        />
                         <FullInput
                             label="Extra Discount"
                             value={extraDiscount === 0 ? '' : extraDiscount}

@@ -29,6 +29,7 @@ model Bill {
   customerId       String     @map("customer_id")
   customer         Customer   @relation(fields: [customerId], references: [id])
   sellerName       String?    @map("seller_name")
+  orderNumber      String? 
   
   // Financial Totals
   discount         Decimal    @default(0.00) @db.Decimal(12, 2)
@@ -39,7 +40,6 @@ model Bill {
   
   createdAt        DateTime   @default(now()) @map("created_at")
   items            BillItem[]
-
   @@map("bills")
 }
 

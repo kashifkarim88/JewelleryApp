@@ -1,6 +1,4 @@
 "use client";
-
-import React from 'react';
 import { useInvoiceLogic } from '../hooks/useInvoiceLogic';
 import { SectionHeader } from './_billing/SectionHeader';
 import { BillingSummary } from './_billing/BillingSummary';
@@ -19,7 +17,7 @@ export default function InvoicePage() {
         errorMessage, setErrorMessage,
         isModalOpen, tempRate, setTempRate, pendingItem, rateTarget,
         handleAddProduct, confirmDynamicRate, closeModal,
-        handlePrint, handleClearAll,
+        handlePrint, handleClearAll, orderNumber, setOrderNumber
     } = useInvoiceLogic();
 
     const {
@@ -99,6 +97,9 @@ export default function InvoicePage() {
                 advance={printAdvance}
                 finalTotal={printFinalTotal}
                 billSerialNumber={printData?.billSerialNumber || ""}
+
+                // NEW: Pass the saved Order Number to the print component.
+                orderNumber={printData?.orderNumber || ""}
             />
 
             <div className="print:hidden min-h-screen bg-[#F8FAFC] p-4 lg:p-8 text-slate-900 antialiased">
@@ -146,6 +147,8 @@ export default function InvoicePage() {
                                 advance={advance}
                                 setAdvance={setAdvance}
                                 finalTotal={finalTotal}
+                                orderNumber={orderNumber}
+                                setOrderNumber={setOrderNumber}
                                 onPrintFull={() => handlePrint(cart, false)}
                             />
                         </div>

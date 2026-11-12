@@ -62,6 +62,7 @@ export const FullInput = ({
             }}
         />
     </div>
+
 );
 
 // 3. DETAIL BOX: Container for Diamond/Stone/Bead groups

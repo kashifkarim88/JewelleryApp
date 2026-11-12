@@ -213,9 +213,26 @@ export const useBilling = () => {
         formatFinancial(state.cart.reduce((a, b) => a + calculateItemBasePrice(b) + calculateAddons(b), 0))
         , [state.cart, rate24ct, rate22ct, rate21ct, rate20ct, rate18ct, rate14ct, ratePalladium, rateSilver, ratePlatinum]);
 
-    const finalTotal = useMemo(() =>
-        formatFinancial(subTotal - itemDiscountsSum - state.extraDiscount - state.exchangeValue - itemAdvancesSum - state.advance)
-        , [subTotal, itemDiscountsSum, state.extraDiscount, state.exchangeValue, itemAdvancesSum, state.advance]);
+
+    const finalTotal = useMemo(() => {
+        const total =
+            subTotal -
+            itemDiscountsSum -
+            state.extraDiscount -
+            state.exchangeValue -
+            itemAdvancesSum -
+            state.advance;
+
+        return Math.max(0, formatFinancial(total));
+    }, [
+        subTotal,
+        itemDiscountsSum,
+        state.extraDiscount,
+        state.exchangeValue,
+        itemAdvancesSum,
+        state.advance
+    ]);
+
 
     const calculateItemPrice = (item: CartItem) => {
         const base = calculateItemBasePrice(item) + calculateAddons(item);
