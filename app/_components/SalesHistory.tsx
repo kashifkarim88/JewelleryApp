@@ -137,7 +137,7 @@ export default function SalesHitory() {
     const [paidBills, setPaidBills] = useState(0);
     const [pendingBills, setPendingBills] = useState(0);
 
-    const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+    const [expanded, setExpanded] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
 
@@ -211,11 +211,9 @@ export default function SalesHitory() {
         setPage(1);
     };
 
+    // Keep only one invoice expanded at a time.
     const toggle = (id: string) =>
-        setExpanded((previous) => ({
-            ...previous,
-            [id]: !previous[id],
-        }));
+        setExpanded((previous) => (previous === id ? null : id));
 
     const hasFilters = Boolean(search || from || to);
 
@@ -369,7 +367,7 @@ export default function SalesHitory() {
                                 }`}
                         >
                             {sales.map((sale) => {
-                                const isOpen = !!expanded[sale.billSerialNumber];
+                                const isOpen = expanded === sale.billSerialNumber;
                                 const remaining = Number(sale.finalTotal || 0);
 
                                 // Positive finalTotal = customer still owes money.
@@ -394,9 +392,9 @@ export default function SalesHitory() {
                                 return (
                                     <article
                                         key={sale.billSerialNumber}
-                                        className={`overflow-hidden rounded-2xl border bg-white shadow-sm transition ${isOpen
-                                            ? "border-slate-300 shadow-md"
-                                            : "border-slate-200/80 hover:border-slate-300 hover:shadow-md"
+                                        className={`overflow-hidden rounded-2xl border bg-white transition-all duration-200 ${isOpen
+                                            ? "border-slate-400 shadow-lg shadow-slate-200/70 ring-2 ring-slate-200"
+                                            : "border-slate-200/80 shadow-sm hover:border-slate-300 hover:shadow-md"
                                             }`}
                                     >
                                         <button
@@ -405,13 +403,16 @@ export default function SalesHitory() {
                                                 toggle(sale.billSerialNumber)
                                             }
                                             aria-expanded={isOpen}
-                                            className="grid w-full grid-cols-1 gap-4 p-4 text-left sm:p-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(150px,0.8fr)_minmax(230px,1fr)_auto] lg:items-center"
+                                            className={`grid w-full grid-cols-1 gap-4 p-4 text-left transition-colors sm:p-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(150px,0.8fr)_minmax(230px,1fr)_auto] lg:items-center ${isOpen
+                                                ? "bg-slate-100/90"
+                                                : "bg-white hover:bg-slate-50"
+                                                }`}
                                         >
                                             {/* Invoice number and date */}
                                             <div className="flex min-w-0 items-center gap-3">
                                                 <div
                                                     className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${isOpen
-                                                        ? "bg-slate-900 text-white"
+                                                        ? "bg-slate-700 text-white shadow-md shadow-slate-300"
                                                         : "bg-slate-100 text-slate-600"
                                                         }`}
                                                 >
@@ -420,9 +421,15 @@ export default function SalesHitory() {
 
                                                 <div className="min-w-0">
                                                     <div className="flex flex-wrap items-center gap-2">
-                                                        <p className="truncate font-bold text-slate-900">
+                                                        <p className={`truncate font-bold ${isOpen ? "text-slate-950" : "text-slate-900"}`}>
                                                             {sale.billSerialNumber}
                                                         </p>
+
+                                                        {isOpen && (
+                                                            <span className="rounded-full bg-slate-700 px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-white shadow-sm">
+                                                                Open
+                                                            </span>
+                                                        )}
 
                                                         <span
                                                             className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ring-1 ring-inset ${status.cls}`}
@@ -532,22 +539,22 @@ export default function SalesHitory() {
 
                                         {/* Expanded invoice details */}
                                         {isOpen && (
-                                            <div className="border-t border-slate-200 bg-[#F8FAFC] p-4 sm:p-5">
+                                            <div className="border-t border-indigo-200 bg-gradient-to-b from-indigo-50/70 via-slate-50 to-white p-4 sm:p-5">
 
                                                 {/* Bill payment summary */}
-                                                <div className="mb-5">
-                                                    <div className="mb-3 flex items-center gap-2">
+                                                <div className="mb-5 overflow-hidden rounded-xl border border-blue-200 bg-white shadow-sm">
+                                                    <div className="flex items-center gap-2 border-b border-blue-100 bg-blue-50 px-3 py-3">
                                                         <Wallet
                                                             size={16}
-                                                            className="text-slate-500"
+                                                            className="text-blue-600"
                                                         />
 
-                                                        <h3 className="text-sm font-bold text-slate-800">
+                                                        <h3 className="text-sm font-bold text-blue-950">
                                                             Bill payment summary
                                                         </h3>
                                                     </div>
 
-                                                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                                                    <div className="grid grid-cols-2 gap-2 bg-blue-50/40 p-3 sm:grid-cols-4">
                                                         {/* <BillValue
                                                             label="Discount"
                                                             value={money(sale.discount)}
@@ -574,19 +581,19 @@ export default function SalesHitory() {
                                                 </div>
 
                                                 {/* Items */}
-                                                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                                                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-violet-200 bg-violet-50 px-3 py-3">
                                                     <div className="flex items-center gap-2">
                                                         <Gem
                                                             size={16}
-                                                            className="text-slate-500"
+                                                            className="text-violet-600"
                                                         />
 
-                                                        <h3 className="text-sm font-bold text-slate-800">
+                                                        <h3 className="text-sm font-bold text-violet-950">
                                                             Items in this invoice
                                                         </h3>
                                                     </div>
 
-                                                    <span className="text-xs font-medium text-slate-400">
+                                                    <span className="rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-violet-700 ring-1 ring-violet-200">
                                                         {sale.items?.length || 0} recorded
                                                     </span>
                                                 </div>
@@ -609,22 +616,6 @@ export default function SalesHitory() {
                                                     </div>
                                                 )}
 
-                                                {/* Final total here represents the remaining balance,
-                                                    not the original value of the invoice. */}
-                                                <div className="mt-4 flex flex-col gap-2 rounded-xl bg-slate-900 p-4 text-white sm:flex-row sm:items-center sm:justify-between">
-                                                    <span className="text-sm font-medium text-slate-300">
-                                                        Remaining Amount
-                                                    </span>
-
-                                                    <span
-                                                        className={`text-xl font-extrabold tracking-tight ${hasOutstanding
-                                                            ? "text-red-300"
-                                                            : "text-green-300"
-                                                            }`}
-                                                    >
-                                                        {money(sale.finalTotal)}
-                                                    </span>
-                                                </div>
                                             </div>
                                         )}
                                     </article>
@@ -814,10 +805,10 @@ function SoldItemCard({
         Boolean(item.beadDetails);
 
     return (
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-            <div className="flex flex-col gap-3 border-b border-slate-100 p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="overflow-hidden rounded-xl border border-violet-200 bg-white shadow-sm shadow-violet-100/70">
+            <div className="flex flex-col gap-3 border-b border-violet-100 bg-violet-50/70 p-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex min-w-0 items-start gap-3">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-xs font-bold text-slate-600">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-violet-600 text-xs font-bold text-white shadow-sm">
                         {String(index + 1).padStart(2, "0")}
                     </div>
 
@@ -836,13 +827,13 @@ function SoldItemCard({
                             </span>
 
                             {item.metal && (
-                                <span className="rounded-md bg-slate-100 px-2 py-0.5 text-slate-600">
+                                <span className="rounded-md bg-sky-100 px-2 py-0.5 font-semibold text-sky-700">
                                     {item.metal}
                                 </span>
                             )}
 
                             {item.carat && (
-                                <span className="rounded-md bg-amber-50 px-2 py-0.5 text-amber-700">
+                                <span className="rounded-md bg-amber-100 px-2 py-0.5 font-semibold text-amber-800">
                                     {item.carat}
                                 </span>
                             )}
@@ -900,7 +891,7 @@ function SoldItemCard({
             </div>
 
             {hasSubDetails && (
-                <div className="grid grid-cols-1 gap-3 p-4 lg:grid-cols-3">
+                <div className="space-y-3 p-4">
                     {!!item.diamondDetails?.length && (
                         <ComponentDetails
                             title="Diamond details"
@@ -940,7 +931,7 @@ function ItemMetric({
     value: string;
 }) {
     return (
-        <div className="bg-slate-50 px-3 py-3">
+        <div className="bg-gradient-to-br from-slate-50 to-indigo-50/60 px-3 py-3">
             <div className="flex items-center gap-1.5 text-slate-400">
                 {icon}
 
@@ -965,79 +956,137 @@ function ComponentDetails({
     rows: Detail[];
     type: "diamond" | "stone" | "bead";
 }) {
+    const isDiamond = type === "diamond";
+    const sectionStyle = {
+        diamond: {
+            border: "border-sky-200",
+            header: "border-sky-200 bg-sky-100/80",
+            icon: "text-sky-700",
+            title: "text-sky-950",
+            count: "text-sky-700 ring-sky-200",
+            tableHead: "bg-sky-50",
+            rowHover: "hover:bg-sky-50/70",
+        },
+        stone: {
+            border: "border-emerald-200",
+            header: "border-emerald-200 bg-emerald-100/80",
+            icon: "text-emerald-700",
+            title: "text-emerald-950",
+            count: "text-emerald-700 ring-emerald-200",
+            tableHead: "bg-emerald-50",
+            rowHover: "hover:bg-emerald-50/70",
+        },
+        bead: {
+            border: "border-amber-200",
+            header: "border-amber-200 bg-amber-100/80",
+            icon: "text-amber-700",
+            title: "text-amber-950",
+            count: "text-amber-700 ring-amber-200",
+            tableHead: "bg-amber-50",
+            rowHover: "hover:bg-amber-50/70",
+        },
+    }[type];
+
     return (
-        <section className="rounded-xl border border-slate-200 bg-slate-50/80 p-3">
-            <h4 className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-slate-600">
-                <Gem size={14} className="text-slate-500" />
+        <section className={`min-w-0 overflow-hidden rounded-xl border bg-white shadow-sm ${sectionStyle.border}`}>
+            {/* Section heading */}
+            <div className={`flex items-center gap-2 border-b px-3 py-2.5 ${sectionStyle.header}`}>
+                <Gem size={14} className={sectionStyle.icon} />
 
-                {title}
+                <h4 className={`text-xs font-bold uppercase tracking-wide ${sectionStyle.title}`}>
+                    {title}
+                </h4>
 
-                <span className="ml-auto rounded-md bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-400">
+                <span className={`ml-auto rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold ring-1 ${sectionStyle.count}`}>
                     {rows.length}
                 </span>
-            </h4>
+            </div>
 
-            <div className="space-y-2">
-                {rows.map((row, index) => (
-                    <div
-                        key={row.id || index}
-                        className="rounded-lg border border-slate-200/80 bg-white p-3"
-                    >
-                        <p className="text-sm font-semibold text-slate-800">
-                            {row.name ||
-                                (type === "diamond"
-                                    ? "Diamond"
-                                    : type === "stone"
-                                        ? "Stone"
-                                        : "Bead")}
-                        </p>
+            {/* Bill-style table */}
+            <div className="overflow-x-auto">
+                <table className="w-full min-w-[650px] border-collapse text-left">
+                    <thead>
+                        <tr className={`border-b border-slate-200 ${sectionStyle.tableHead}`}>
+                            <th className="px-3 py-2.5 text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                                Name
+                            </th>
+                            <th className="px-3 py-2.5 text-right text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                                Weight
+                            </th>
+                            <th className="px-3 py-2.5 text-center text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                                Qty
+                            </th>
 
-                        <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
-                            <SubMetric
-                                label="Weight"
-                                value={`${numeric(row.weight)} g`}
-                            />
-
-                            <SubMetric
-                                label="Quantity"
-                                value={
-                                    row.quantity == null
-                                        ? "—"
-                                        : String(row.quantity)
-                                }
-                            />
-
-                            <SubMetric
-                                label="Price"
-                                value={money(row.price)}
-                            />
-
-                            {type === "diamond" && (
+                            {isDiamond && (
                                 <>
-                                    <SubMetric
-                                        label="Rate"
-                                        value={money(row.rate)}
-                                    />
-
-                                    <SubMetric
-                                        label="Color"
-                                        value={row.color || "—"}
-                                    />
-
-                                    <SubMetric
-                                        label="Clarity"
-                                        value={row.clarity || "—"}
-                                    />
-
-                                    <SubMetric
-                                        label="Cut"
-                                        value={row.cut || "—"}
-                                    />
+                                    <th className="px-3 py-2.5 text-right text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                                        Rate
+                                    </th>
+                                    <th className="px-3 py-2.5 text-center text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                                        Color
+                                    </th>
+                                    <th className="px-3 py-2.5 text-center text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                                        Clarity
+                                    </th>
+                                    <th className="px-3 py-2.5 text-center text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                                        Cut
+                                    </th>
                                 </>
                             )}
-                        </div>
-                    </div>
-                ))}
+
+                            <th className="px-3 py-2.5 text-right text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                                Price
+                            </th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+                        {rows.map((row, index) => (
+                            <tr
+                                key={row.id || index}
+                                className={`border-b border-slate-100 last:border-b-0 ${sectionStyle.rowHover}`}
+                            >
+                                <td className="px-3 py-3 text-xs font-semibold text-slate-800">
+                                    {row.name ||
+                                        (isDiamond
+                                            ? "Diamond"
+                                            : type === "stone"
+                                                ? "Stone"
+                                                : "Bead")}
+                                </td>
+
+                                <td className="whitespace-nowrap px-3 py-3 text-right text-xs font-medium text-slate-600">
+                                    {numeric(row.weight)} g
+                                </td>
+
+                                <td className="px-3 py-3 text-center text-xs text-slate-600">
+                                    {row.quantity ?? "—"}
+                                </td>
+
+                                {isDiamond && (
+                                    <>
+                                        <td className="whitespace-nowrap px-3 py-3 text-right text-xs text-slate-600">
+                                            {money(row.rate)}
+                                        </td>
+                                        <td className="px-3 py-3 text-center text-xs text-slate-600">
+                                            {row.color || "—"}
+                                        </td>
+                                        <td className="px-3 py-3 text-center text-xs text-slate-600">
+                                            {row.clarity || "—"}
+                                        </td>
+                                        <td className="px-3 py-3 text-center text-xs text-slate-600">
+                                            {row.cut || "—"}
+                                        </td>
+                                    </>
+                                )}
+
+                                <td className="whitespace-nowrap px-3 py-3 text-right text-xs font-bold text-slate-800">
+                                    {money(row.price)}
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
             </div>
         </section>
     );
