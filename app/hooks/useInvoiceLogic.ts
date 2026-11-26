@@ -1,7 +1,8 @@
+
 "use client";
 
 import { useState, useTransition, useRef } from "react";
-import { useBilling, CartItem } from "../hooks/useBilling";
+import { useBilling, type CartItem } from "../hooks/useBilling";
 import { useGoldStore } from "../hooks/useGoldStore";
 
 export interface StockItem {
@@ -32,8 +33,19 @@ export interface RateTarget {
     label: string;
 }
 
+/*
+ * PrintCartItem extends the normal CartItem.
+ * itemTotal and peritemTotal are print-only fields.
+ * Your original CartItem type remains unchanged.
+ */
+export type PrintCartItem = CartItem & {
+    itemTotal?: number;
+    peritemTotal?: number;
+    stonesTotal?: number;
+};
+
 export interface PrintConfig {
-    items: CartItem[];
+    items: PrintCartItem[];
     isSingle: boolean;
     billSerialNumber: string;
     orderNumber: string;
@@ -56,7 +68,7 @@ export function useInvoiceLogic() {
     const [localFetching, setLocalFetching] = useState(false);
     const [isPrinting, setIsPrinting] = useState(false);
 
-    // NEW: Manual Order Number state
+    // Manual Order Number state
     const [orderNumber, setOrderNumber] = useState("");
 
     /*
@@ -409,21 +421,6 @@ export function useInvoiceLogic() {
     };
 
     /*
-     * Generate a bill serial number.
-     */
-    const createBillSerialNumber = () => {
-        const timestamp = Date.now();
-
-        const randomPart = Math.floor(
-            Math.random() * 1000
-        )
-            .toString()
-            .padStart(3, "0");
-
-        return `BILL-${timestamp}-${randomPart}`;
-    };
-
-    /*
      * Save billing information to the database,
      * then print.
      */
@@ -470,32 +467,37 @@ export function useInvoiceLogic() {
         printOperationIdRef.current =
             printOperationId;
 
-        const billSerialNumber =
-            createBillSerialNumber();
-
         // Capture the current Order Number for this bill.
         const currentOrderNumber = orderNumber.trim();
 
         try {
-            const preparedItems = items.map(
-                (item) => {
-                    const itemTotal =
-                        billing.calculateItemPrice(
-                            item
-                        );
+            /*
+             * Keep both total fields in the print data:
+             *
+             * itemTotal:
+             * Used for the single-item invoice calculation.
+             *
+             * peritemTotal:
+             * Used by the item processing / full invoice calculation.
+             *
+             * Both store the GROSS item amount, before deductions.
+             */
+            const preparedItems: PrintCartItem[] = items.map((item) => {
+                const grossItemTotal =
+                    billing.calculateItemGrossPrice(item);
 
-                    const stonesTotal =
-                        billing.calculateAddons(
-                            item
-                        );
+                const stonesTotal =
+                    billing.calculateAddons(item);
 
-                    return {
-                        ...item,
-                        itemTotal,
-                        stonesTotal,
-                    };
-                }
-            );
+                return {
+                    ...item,
+
+                    itemTotal: grossItemTotal,
+                    peritemTotal: grossItemTotal,
+
+                    stonesTotal,
+                };
+            });
 
             let billFinalTotal: number;
 
@@ -505,51 +507,43 @@ export function useInvoiceLogic() {
             let billAdvance: number;
 
             if (isSingle) {
-                const singleItem =
-                    preparedItems[0];
+                const singleItem = preparedItems[0];
 
                 billDiscount =
-                    Number(
-                        singleItem.discount || 0
-                    );
+                    Number(singleItem.discount || 0);
 
                 billExtraDiscount = 0;
                 billExchangeValue = 0;
 
                 billAdvance =
-                    Number(
-                        singleItem.advance || 0
-                    );
+                    Number(singleItem.advance || 0);
 
-                billFinalTotal =
-                    Number(
-                        singleItem.itemTotal || 0
-                    );
+                billFinalTotal = Math.max(
+                    0,
+                    Math.round(
+                        (
+                            Number(singleItem.itemTotal || 0) -
+                            billDiscount -
+                            billAdvance
+                        ) * 100
+                    ) / 100
+                );
             } else {
                 billDiscount =
-                    Number(
-                        billing.itemDiscountsSum
-                    ) || 0;
+                    Number(billing.itemDiscountsSum) || 0;
 
                 billExtraDiscount =
-                    Number(
-                        billing.extraDiscount
-                    ) || 0;
+                    Number(billing.extraDiscount) || 0;
 
                 billExchangeValue =
-                    Number(
-                        billing.exchangeValue
-                    ) || 0;
+                    Number(billing.exchangeValue) || 0;
 
+                // Includes item advances and overall advance.
                 billAdvance =
-                    Number(
-                        billing.totalAdvance
-                    ) || 0;
+                    Number(billing.totalAdvance) || 0;
 
                 billFinalTotal =
-                    Number(
-                        billing.finalTotal
-                    ) || 0;
+                    Number(billing.finalTotal) || 0;
             }
 
             /*
@@ -567,10 +561,10 @@ export function useInvoiceLogic() {
 
                     body: JSON.stringify({
                         printOperationId,
-                        billSerialNumber,
 
-                        // NEW: Send manual Order Number.
-                        orderNumber: currentOrderNumber || null,
+                        // Manual Order Number.
+                        orderNumber:
+                            currentOrderNumber || null,
 
                         customer: {
                             name:
@@ -589,6 +583,7 @@ export function useInvoiceLogic() {
                         exchangeValue: billExchangeValue,
                         advancePaid: billAdvance,
                         finalTotal: billFinalTotal,
+
                         items: preparedItems,
                     }),
                 }
@@ -610,20 +605,22 @@ export function useInvoiceLogic() {
                 result.orderNumber
             );
 
-            const savedBillSerialNumber =
+            const savedBillSerialNumber = String(
                 result.billSerialNumber ||
                 result.bill_serial_number ||
-                billSerialNumber;
+                ""
+            );
 
             /*
-             * Save both numbers for PrintInvoice.
+             * Save both numbers and prepared items for PrintInvoice.
              */
             setPrintData({
-                items,
+                items: preparedItems,
                 isSingle,
-                billSerialNumber: savedBillSerialNumber,
 
-                // NEW: Use the API's saved value.
+                billSerialNumber:
+                    savedBillSerialNumber,
+
                 orderNumber:
                     result.orderNumber ??
                     currentOrderNumber,
@@ -635,6 +632,7 @@ export function useInvoiceLogic() {
                 }
 
                 window.print();
+
                 setIsPrinting(false);
 
                 printLockRef.current = false;
@@ -665,8 +663,7 @@ export function useInvoiceLogic() {
             printLockRef.current = false;
             setIsPrinting(false);
 
-            printOperationIdRef.current =
-                null;
+            printOperationIdRef.current = null;
 
             setErrorMessage(
                 error?.message ||
@@ -692,7 +689,7 @@ export function useInvoiceLogic() {
 
             setPrintData(null);
 
-            // NEW: Clear the Order Number with the bill session.
+            // Clear the Order Number with the bill session.
             setOrderNumber("");
         }
     };
@@ -730,7 +727,7 @@ export function useInvoiceLogic() {
 
         handleClearAll,
 
-        // NEW: Expose Order Number state to InvoicePage.
+        // Expose Order Number state to InvoicePage.
         orderNumber,
         setOrderNumber,
     };

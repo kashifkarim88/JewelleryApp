@@ -200,3 +200,9 @@ model Stone {
   id   String  @id @default(cuid())
   name String?
 }
+model InvoiceCounter {
+  year       Int @id
+  lastNumber Int @default(0) @map("last_number")
+
+  @@map("invoice_counters")
+}

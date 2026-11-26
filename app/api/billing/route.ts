@@ -1,3 +1,4 @@
+
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
@@ -17,7 +18,10 @@ function toDecimalOrNull(value: unknown): Prisma.Decimal | null {
 /*
  * Values which are required to be Decimal in the database.
  */
-function toDecimal(value: unknown, defaultValue = 0): Prisma.Decimal {
+function toDecimal(
+    value: unknown,
+    defaultValue = 0
+): Prisma.Decimal {
     if (value === null || value === undefined || value === "") {
         return new Prisma.Decimal(defaultValue);
     }
@@ -60,6 +64,47 @@ function toIntOrNull(value: unknown): number | null {
     return Math.trunc(numberValue);
 }
 
+/*
+ * Generate the next sequential invoice number.
+ *
+ * Format:
+ * INV-1-2026
+ * INV-2-2026
+ * INV-3-2026
+ *
+ * The database handles concurrent requests safely.
+ */
+async function generateInvoiceNumber(
+    tx: Prisma.TransactionClient
+): Promise<string> {
+    const year = new Date().getFullYear();
+
+    const counterRows = await tx.$queryRaw<
+        Array<{ lastNumber: number }>
+    >`
+        INSERT INTO "invoice_counters"
+            ("year", "last_number")
+        VALUES
+            (${year}, 1)
+
+        ON CONFLICT ("year")
+        DO UPDATE SET
+            "last_number" =
+                "invoice_counters"."last_number" + 1
+
+        RETURNING
+            "last_number" AS "lastNumber"
+    `;
+
+    if (!counterRows || counterRows.length === 0) {
+        throw new Error("Failed to generate invoice number.");
+    }
+
+    const invoiceNumber = counterRows[0].lastNumber;
+
+    return `INV-${invoiceNumber}-${year}`;
+}
+
 export async function POST(request: Request) {
     let printOperationId: unknown;
 
@@ -67,7 +112,6 @@ export async function POST(request: Request) {
         const body = await request.json();
 
         const {
-            billSerialNumber,
             customer,
             sellerName,
             discount,
@@ -85,21 +129,14 @@ export async function POST(request: Request) {
         // Basic validation
         // ------------------------------------------
 
-        if (!printOperationId) {
+        if (
+            !printOperationId ||
+            typeof printOperationId !== "string"
+        ) {
             return NextResponse.json(
                 {
                     success: false,
-                    error: "printOperationId is required.",
-                },
-                { status: 400 }
-            );
-        }
-
-        if (!billSerialNumber) {
-            return NextResponse.json(
-                {
-                    success: false,
-                    error: "billSerialNumber is required.",
+                    error: "A valid printOperationId is required.",
                 },
                 { status: 400 }
             );
@@ -115,7 +152,10 @@ export async function POST(request: Request) {
             );
         }
 
-        if (!customer.name || !customer.phone) {
+        if (
+            !customer.name ||
+            !customer.phone
+        ) {
             return NextResponse.json(
                 {
                     success: false,
@@ -136,10 +176,7 @@ export async function POST(request: Request) {
         }
 
         // ------------------------------------------
-        // Prepare all item data BEFORE transaction
-        //
-        // This is intentionally outside the transaction
-        // so the transaction stays as short as possible.
+        // Prepare all item data BEFORE transaction.
         // ------------------------------------------
 
         const billItems = items.map((item: any) => ({
@@ -301,11 +338,12 @@ export async function POST(request: Request) {
         }));
 
         // ------------------------------------------
-        // Save everything in ONE short transaction.
+        // Save everything in ONE transaction.
         // ------------------------------------------
 
         const result = await prisma.$transaction(
             async (tx) => {
+
                 // ----------------------------------------
                 // 1. Find or create customer
                 // ----------------------------------------
@@ -330,12 +368,19 @@ export async function POST(request: Request) {
                 });
 
                 // ----------------------------------------
-                // 2. Create Bill
+                // 2. Generate sequential invoice number
+                // ----------------------------------------
+
+                const billSerialNumber =
+                    await generateInvoiceNumber(tx);
+
+                // ----------------------------------------
+                // 3. Create Bill
                 // ----------------------------------------
 
                 const bill = await tx.bill.create({
                     data: {
-                        billSerialNumber: String(billSerialNumber),
+                        billSerialNumber,
 
                         printOperationId: String(printOperationId),
 
@@ -346,6 +391,7 @@ export async function POST(request: Request) {
                                 sellerName === undefined
                                 ? null
                                 : String(sellerName),
+
                         orderNumber:
                             orderNumber === null ||
                                 orderNumber === undefined ||
@@ -372,7 +418,7 @@ export async function POST(request: Request) {
                         },
                     },
 
-                    // Only return what the API actually needs.
+                    // Only return what the API needs.
                     select: {
                         billSerialNumber: true,
                         customerId: true,
@@ -384,7 +430,7 @@ export async function POST(request: Request) {
 
             {
                 // Safety net for slower database connections.
-                // The main optimization is keeping the transaction short.
+                maxWait: 20000,
                 timeout: 15000,
             }
         );
@@ -403,21 +449,26 @@ export async function POST(request: Request) {
             },
             { status: 201 }
         );
+
     } catch (error: any) {
+
         console.error("Billing API Error:", error);
 
         /*
          * Prisma unique constraint.
          *
-         * If two requests arrive at almost the same time
-         * with the same printOperationId, the database
-         * rejects the second one.
+         * If two requests arrive with the same
+         * printOperationId, the database rejects
+         * the duplicate request.
          *
-         * We then check whether the bill already exists.
+         * The failed transaction also rolls back
+         * its invoice counter increment.
          */
 
         if (error instanceof Prisma.PrismaClientKnownRequestError) {
+
             if (error.code === "P2002" && printOperationId) {
+
                 const existingBill = await prisma.bill.findUnique({
                     where: {
                         printOperationId: String(printOperationId),
@@ -425,6 +476,7 @@ export async function POST(request: Request) {
 
                     select: {
                         billSerialNumber: true,
+                        customerId: true,
                     },
                 });
 
@@ -434,8 +486,12 @@ export async function POST(request: Request) {
                         alreadySaved: true,
                         message:
                             "This print operation has already been saved.",
+
                         billSerialNumber:
                             existingBill.billSerialNumber,
+
+                        customerId:
+                            existingBill.customerId,
                     });
                 }
             }

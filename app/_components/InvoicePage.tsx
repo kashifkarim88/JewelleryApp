@@ -1,5 +1,7 @@
+
 "use client";
-import { useInvoiceLogic } from '../hooks/useInvoiceLogic';
+
+import { useInvoiceLogic, type PrintCartItem } from '../hooks/useInvoiceLogic';
 import { SectionHeader } from './_billing/SectionHeader';
 import { BillingSummary } from './_billing/BillingSummary';
 import { PrintInvoice } from './PrintInvoice';
@@ -10,53 +12,98 @@ import { CartList } from './_billing/invoicemodels/CartList';
 export default function InvoicePage() {
     const {
         billing,
-        editId, setEditId,
+        editId,
+        setEditId,
         printData,
         showLoader,
         isPrinting,
-        errorMessage, setErrorMessage,
-        isModalOpen, tempRate, setTempRate, pendingItem, rateTarget,
-        handleAddProduct, confirmDynamicRate, closeModal,
-        handlePrint, handleClearAll, orderNumber, setOrderNumber
+        errorMessage,
+        setErrorMessage,
+        isModalOpen,
+        tempRate,
+        setTempRate,
+        pendingItem,
+        rateTarget,
+        handleAddProduct,
+        confirmDynamicRate,
+        closeModal,
+        handlePrint,
+        handleClearAll,
+        orderNumber,
+        setOrderNumber,
     } = useInvoiceLogic();
 
     const {
-        customer, setCustomer, itemInput, setItemInput, cart,
-        updateItemDetail, removeItem, calculateItemPrice, calculateAddons,
-        discount, extraDiscount, setExtraDiscount, exchangeValue, setExchangeValue,
-        advance, setAdvance, finalTotal, updateNestedDetail,
+        customer,
+        setCustomer,
+        itemInput,
+        setItemInput,
+        cart,
+        updateItemDetail,
+        removeItem,
+        calculateItemPrice,
+        calculateItemGrossPrice,
+        calculateAddons,
+        discount,
+        extraDiscount,
+        setExtraDiscount,
+        exchangeValue,
+        setExchangeValue,
+        advance,
+        setAdvance,
+        finalTotal,
+        updateNestedDetail,
     } = billing;
 
-    // Use printData items when available, fallback to active cart
-    const activePrintItems = printData?.items || cart;
+    /*
+     * Use the prepared print items when printing.
+     * Otherwise, use the normal cart items.
+     */
+    const activePrintItems: PrintCartItem[] =
+        printData?.items || cart;
 
     /*
-     * Prepare the financial values for the print invoice.
+     * Single-item invoice:
+     * Only that item's discount is applied.
      *
      * Full invoice:
-     *   - Uses the complete billing totals.
-     *
-     * Single item:
-     *   - Uses only the selected item's discount, advance and total.
-     *   - Exchange value is 0 because exchange belongs to the full bill.
-     *   - Extra/global discount is not applied to a single-item print.
+     * Use the complete invoice discount.
      */
     const printDiscount = printData?.isSingle
         ? Number(activePrintItems[0]?.discount || 0)
         : Number(discount || 0);
 
+    /*
+     * Exchange value is only applied to the full invoice.
+     */
     const printExchangeValue = printData?.isSingle
         ? 0
         : Number(exchangeValue || 0);
 
+    /*
+     * Single-item invoice:
+     * Only the selected item's advance.
+     *
+     * Full invoice:
+     * Item advances + overall advance.
+     */
     const printAdvance = printData?.isSingle
         ? Number(activePrintItems[0]?.advance || 0)
-        : Number(advance || 0);
+        : Number(billing.totalAdvance || 0);
 
+    /*
+     * Single-item total:
+     * Gross itemTotal - its discount - its advance.
+     *
+     * Full invoice:
+     * Use the complete billing finalTotal.
+     */
     const printFinalTotal = printData?.isSingle
         ? Math.max(
-            Number(activePrintItems[0]?.peritemTotal ?? 0),
-            0
+            0,
+            Number(activePrintItems[0]?.itemTotal || 0) -
+            Number(activePrintItems[0]?.discount || 0) -
+            Number(activePrintItems[0]?.advance || 0)
         )
         : Number(finalTotal || 0);
 
@@ -86,19 +133,35 @@ export default function InvoicePage() {
 
             <PrintInvoice
                 customer={customer}
-                cart={activePrintItems.map((item) => ({
-                    ...item,
-                    itemTotal: calculateItemPrice(item),
-                    peritemTotal: calculateItemPrice(item),
-                    stonesTotal: calculateAddons(item),
-                }))}
+                cart={activePrintItems.map((item) => {
+                    /*
+                     * Single-item print uses itemTotal.
+                     * Full invoice processing uses peritemTotal.
+                     *
+                     * Both represent the gross item amount.
+                     */
+                    const gross = printData
+                        ? (
+                            printData.isSingle
+                                ? Number(item.itemTotal ?? 0)
+                                : Number(item.peritemTotal ?? 0)
+                        )
+                        : calculateItemGrossPrice(item);
+
+                    return {
+                        ...item,
+
+                        itemTotal: gross,
+                        peritemTotal: gross,
+
+                        stonesTotal: calculateAddons(item),
+                    };
+                })}
                 discount={printDiscount}
                 exchangeValue={printExchangeValue}
                 advance={printAdvance}
                 finalTotal={printFinalTotal}
                 billSerialNumber={printData?.billSerialNumber || ""}
-
-                // NEW: Pass the saved Order Number to the print component.
                 orderNumber={printData?.orderNumber || ""}
             />
 
@@ -107,7 +170,6 @@ export default function InvoicePage() {
                     <SectionHeader />
 
                     <div className="flex flex-col lg:flex-row gap-6 items-start mt-8">
-                        {/* LEFT COLUMN */}
                         <div className="flex-[3] w-full space-y-6">
                             <CustomerSearchSection
                                 customer={customer}
@@ -130,11 +192,12 @@ export default function InvoicePage() {
                                 calculateItemPrice={calculateItemPrice}
                                 calculateAddons={calculateAddons}
                                 onClearAll={handleClearAll}
-                                onPrintSingle={(item) => handlePrint([item], true)}
+                                onPrintSingle={(item) =>
+                                    handlePrint([item], true)
+                                }
                             />
                         </div>
 
-                        {/* RIGHT COLUMN */}
                         <div className="w-full lg:w-80 sticky top-8 flex-shrink-0">
                             <BillingSummary
                                 cart={cart}
@@ -149,14 +212,15 @@ export default function InvoicePage() {
                                 finalTotal={finalTotal}
                                 orderNumber={orderNumber}
                                 setOrderNumber={setOrderNumber}
-                                onPrintFull={() => handlePrint(cart, false)}
+                                onPrintFull={() =>
+                                    handlePrint(cart, false)
+                                }
                             />
                         </div>
                     </div>
                 </div>
             </div>
 
-            {/* DYNAMIC METALS RATE MODAL PORTAL */}
             {isModalOpen && rateTarget && (
                 <DynamicMetalRateModal
                     isOpen={isModalOpen}

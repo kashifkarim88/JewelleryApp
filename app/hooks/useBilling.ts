@@ -233,11 +233,19 @@ export const useBilling = () => {
         state.advance
     ]);
 
+    const calculateItemGrossPrice = (item: CartItem) => {
+        const base = calculateItemBasePrice(item) + calculateAddons(item);
+        return formatFinancial(base);
+    };
 
     const calculateItemPrice = (item: CartItem) => {
-        const base = calculateItemBasePrice(item) + calculateAddons(item);
-        const final = base - Number(item.discount || 0) - Number(item.advance || 0);
-        return final > 0 ? formatFinancial(final) : 0;
+        const gross = calculateItemGrossPrice(item);
+        const final =
+            gross -
+            Number(item.discount || 0) -
+            Number(item.advance || 0);
+
+        return Math.max(0, formatFinancial(final));
     };
 
     // Safe, Race-condition Immune Fetch Method
@@ -318,6 +326,7 @@ export const useBilling = () => {
         itemAdvancesSum,
         discount: formatFinancial(itemDiscountsSum + state.extraDiscount),
         totalAdvance: formatFinancial(itemAdvancesSum + state.advance),
+        calculateItemGrossPrice,
         calculateItemPrice,
         calculateAddons,
         subTotal,

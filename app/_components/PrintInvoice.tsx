@@ -118,9 +118,10 @@ export const PrintInvoice = ({
         () => calculatePageFinancialSummaries(
             cartPages,
             advance,
-            discount
+            discount,
+            exchangeValue
         ),
-        [cartPages, advance, discount]
+        [cartPages, advance, discount, exchangeValue]
     );
 
     useEffect(() => {
