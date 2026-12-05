@@ -1,7 +1,22 @@
-
+import { createHash } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
+
+// Always evaluate per request; freshness is handled through ETag below.
+export const dynamic = "force-dynamic";
+
+// "no-cache" = the client may keep a copy but must revalidate it every time.
+const CACHE_HEADERS = { "Cache-Control": "private, no-cache" };
+
+/** True when the client's If-None-Match header matches our current ETag. */
+function isNotModified(ifNoneMatch: string | null, etag: string) {
+    if (!ifNoneMatch) return false;
+    if (ifNoneMatch.trim() === "*") return true;
+
+    const strip = (tag: string) => tag.trim().replace(/^W\//, "");
+    return ifNoneMatch.split(",").some((tag) => strip(tag) === strip(etag));
+}
 
 export async function GET(request: NextRequest) {
     try {
@@ -14,7 +29,7 @@ export async function GET(request: NextRequest) {
         );
 
         const pageSize = Math.min(
-            100,
+            20,
             Math.max(1, Number(searchParams.get("pageSize")) || 20)
         );
 
@@ -109,13 +124,75 @@ export async function GET(request: NextRequest) {
             }
         }
 
-        // Fetch bills and calculate statistics using the same filters
+        /* -------------------------------------------------------------- */
+        /* STEP 1: one cheap "fingerprint" query for the filtered set.     */
+        /* It also supplies the totals the summary needs, so no extra      */
+        /* count/aggregate queries are required later.                     */
+        /*                                                                 */
+        /* Run BEFORE the data queries on purpose: if a write sneaks in    */
+        /* between the two steps, the ETag is older than the data, so the  */
+        /* client simply refetches once more. It can never keep stale data.*/
+        /* -------------------------------------------------------------- */
+        const [stamp, customerStamp] = await Promise.all([
+            prisma.bill.aggregate({
+                where,
+                _count: { _all: true },
+                _max: { createdAt: true },
+                _sum: {
+                    discount: true,
+                    extraDiscount: true,
+                    advancePaid: true,
+                    exchangeValue: true,
+                    finalTotal: true,
+                },
+            }),
+
+            // Bill has no updatedAt, but Customer does. Name/phone edits are
+            // saved on the customer row, so its newest updatedAt catches them.
+            prisma.customer.aggregate({
+                where: { bills: { some: where } },
+                _max: { updatedAt: true },
+            }),
+        ]);
+
+        const etag = `W/"${createHash("sha1")
+            .update(
+                JSON.stringify({
+                    v: 1, // bump to invalidate every client's cached copy
+                    page,
+                    pageSize,
+                    search,
+                    from,
+                    to,
+                    count: stamp._count._all,
+                    maxCreated: stamp._max.createdAt?.toISOString() ?? null,
+                    customersUpdated: customerStamp._max.updatedAt?.toISOString() ?? null,
+                    sums: [
+                        stamp._sum.discount,
+                        stamp._sum.extraDiscount,
+                        stamp._sum.advancePaid,
+                        stamp._sum.exchangeValue,
+                        stamp._sum.finalTotal,
+                    ].map((value) => (value == null ? "0" : value.toString())),
+                })
+            )
+            .digest("hex")}"`;
+
+        // Nothing changed since the client's copy: skip all the heavy queries.
+        if (isNotModified(request.headers.get("if-none-match"), etag)) {
+            return new NextResponse(null, {
+                status: 304,
+                headers: { ETag: etag, ...CACHE_HEADERS },
+            });
+        }
+
+        /* -------------------------------------------------------------- */
+        /* STEP 2: load the page and the remaining statistics              */
+        /* -------------------------------------------------------------- */
         const [
             bills,
-            totalBills,
             totalItems,
             itemTotals,
-            billTotals,
             outstandingTotals,
             overpaidTotals,
             paidBills,
@@ -143,8 +220,6 @@ export async function GET(request: NextRequest) {
                 },
             }),
 
-            prisma.bill.count({ where }),
-
             prisma.billItem.count({
                 where: {
                     bill: {
@@ -162,17 +237,6 @@ export async function GET(request: NextRequest) {
                 },
                 _sum: {
                     itemTotal: true,
-                },
-            }),
-
-            // Bill-level discounts and advances
-            prisma.bill.aggregate({
-                where,
-                _sum: {
-                    discount: true,
-                    extraDiscount: true,
-                    advancePaid: true,
-                    exchangeValue: true,
                 },
             }),
 
@@ -242,11 +306,13 @@ export async function GET(request: NextRequest) {
         // Use Decimal arithmetic to avoid floating-point money errors
         const zero = new Prisma.Decimal(0);
 
+        const totalBills = stamp._count._all;
+
         const itemTotal = itemTotals._sum.itemTotal ?? zero;
-        const discount = billTotals._sum.discount ?? zero;
-        const extraDiscount = billTotals._sum.extraDiscount ?? zero;
-        const advancePaid = billTotals._sum.advancePaid ?? zero;
-        const exchangeValue = billTotals._sum.exchangeValue ?? zero;
+        const discount = stamp._sum.discount ?? zero;
+        const extraDiscount = stamp._sum.extraDiscount ?? zero;
+        const advancePaid = stamp._sum.advancePaid ?? zero;
+        const exchangeValue = stamp._sum.exchangeValue ?? zero;
 
         const totalSales = itemTotal
             .minus(discount)
@@ -259,38 +325,41 @@ export async function GET(request: NextRequest) {
             overpaidTotals._sum.finalTotal ?? zero
         ).abs();
 
-        return NextResponse.json({
-            success: true,
+        return NextResponse.json(
+            {
+                success: true,
 
-            data: bills,
+                data: bills,
 
-            pagination: {
-                page,
-                pageSize,
-                totalBills,
-                totalPages: Math.ceil(totalBills / pageSize),
-                hasNextPage: page * pageSize < totalBills,
-                hasPreviousPage: page > 1,
+                pagination: {
+                    page,
+                    pageSize,
+                    totalBills,
+                    totalPages: Math.ceil(totalBills / pageSize),
+                    hasNextPage: page * pageSize < totalBills,
+                    hasPreviousPage: page > 1,
+                },
+
+                summary: {
+                    totalBills,
+                    totalItems,
+
+                    totalSales: totalSales.toFixed(2),
+
+                    totalAdvancePaid: advancePaid.toFixed(2),
+
+                    totalExchangeValue: exchangeValue.toFixed(2),
+
+                    totalRemainingBalance: outstandingBalance.toFixed(2),
+
+                    totalOverpaid: overpaidCredit.toFixed(2),
+
+                    paidBills,
+                    pendingBills,
+                },
             },
-
-            summary: {
-                totalBills,
-                totalItems,
-
-                totalSales: totalSales.toFixed(2),
-
-                totalAdvancePaid: advancePaid.toFixed(2),
-
-                totalExchangeValue: exchangeValue.toFixed(2),
-
-                totalRemainingBalance: outstandingBalance.toFixed(2),
-
-                totalOverpaid: overpaidCredit.toFixed(2),
-
-                paidBills,
-                pendingBills,
-            },
-        });
+            { headers: { ETag: etag, ...CACHE_HEADERS } }
+        );
 
     } catch (error) {
         console.error("Sales history API error:", error);

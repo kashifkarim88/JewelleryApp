@@ -238,6 +238,79 @@ function saleToPrintData(sale: Sale): {
 
 const PAGE_SIZE = 20;
 
+/* ------------------------------------------------------------------ */
+/* CLIENT CACHE: stale-while-revalidate, validated with ETag           */
+/*                                                                    */
+/* Lives at module level, so it survives leaving and re-entering this  */
+/* page. On a visit we show the cached copy instantly, then ask the    */
+/* server "has anything changed?" (If-None-Match). Unchanged -> tiny   */
+/* 304 reply and no re-render. Changed -> full reply replaces the copy.*/
+/* ------------------------------------------------------------------ */
+
+interface CacheEntry {
+    etag: string | null;
+    result: ApiResult;
+}
+
+const CACHE_LIMIT = 40; // distinct page/filter combinations kept in memory
+const salesCache = new Map<string, CacheEntry>();
+
+const cacheGet = (key: string) => {
+    const entry = salesCache.get(key);
+    if (entry) {
+        // Mark as most recently used.
+        salesCache.delete(key);
+        salesCache.set(key, entry);
+    }
+    return entry;
+};
+
+const cacheSet = (key: string, entry: CacheEntry) => {
+    salesCache.delete(key);
+    salesCache.set(key, entry);
+    while (salesCache.size > CACHE_LIMIT) {
+        const oldest = salesCache.keys().next().value;
+        if (oldest === undefined) break;
+        salesCache.delete(oldest);
+    }
+};
+
+const clearSalesHistoryCache = () => salesCache.clear();
+
+const pageCount = (result: ApiResult) =>
+    Math.max(1, Number(result.pagination?.totalPages) || 1);
+
+async function fetchSales(
+    query: string,
+    cached: CacheEntry | undefined,
+    signal: AbortSignal
+): Promise<{ entry: CacheEntry; changed: boolean }> {
+    const headers: Record<string, string> = {};
+    if (cached?.etag) headers["If-None-Match"] = cached.etag;
+
+    const response = await fetch(`/api/sales-history?${query}`, {
+        cache: "no-store",
+        headers,
+        signal,
+    });
+
+    // Server confirmed our copy is still current: nothing to download.
+    if (response.status === 304 && cached) {
+        return { entry: cached, changed: false };
+    }
+
+    const result: ApiResult = await response.json();
+
+    if (!response.ok || !result.success) {
+        throw new Error(result.message || "Failed to load sales history.");
+    }
+
+    return {
+        entry: { etag: response.headers.get("ETag"), result },
+        changed: true,
+    };
+}
+
 function useSalesHistory() {
     const [sales, setSales] = useState<Sale[]>([]);
     const [search, setSearchState] = useState("");
@@ -249,8 +322,15 @@ function useSalesHistory() {
     const [totalBills, setTotalBills] = useState(0);
     const [summary, setSummary] = useState<Summary | null>(null);
 
+    // loading    = nothing to show yet, waiting for the server
+    // refreshing = showing cached data while checking for updates
     const [loading, setLoading] = useState(true);
+    const [refreshing, setRefreshing] = useState(false);
     const [error, setError] = useState("");
+
+    // Latest request's controller, so older requests can be cancelled.
+    const abortRef = useRef<AbortController | null>(null);
+    const lastSearchRef = useRef(search);
 
     // Reset to page 1 inside the setters (avoids a second fetch from an effect).
     const setSearch = useCallback((v: string) => {
@@ -266,46 +346,112 @@ function useSalesHistory() {
         setPage(1);
     }, []);
 
-    const loadSales = useCallback(async () => {
-        setLoading(true);
-        setError("");
-
-        try {
-            const params = new URLSearchParams({
-                page: String(page),
-                pageSize: String(PAGE_SIZE),
-            });
-            if (search.trim()) params.set("search", search.trim());
-            if (from) params.set("from", from);
-            if (to) params.set("to", to);
-
-            const response = await fetch(
-                `/api/sales-history?${params.toString()}`,
-                { cache: "no-store" }
-            );
-            const result: ApiResult = await response.json();
-
-            if (!response.ok || !result.success) {
-                throw new Error(result.message || "Failed to load sales history.");
-            }
-
-            setSales(result.data || []);
-            setTotalPages(result.pagination?.totalPages || 1);
-            setTotalBills(result.summary?.totalBills || 0);
-            setSummary(result.summary || null);
-        } catch (err) {
-            setError(
-                err instanceof Error ? err.message : "An unexpected error occurred."
-            );
-        } finally {
-            setLoading(false);
-        }
+    const query = useMemo(() => {
+        const params = new URLSearchParams({
+            page: String(page),
+            pageSize: String(PAGE_SIZE),
+        });
+        if (search.trim()) params.set("search", search.trim());
+        if (from) params.set("from", from);
+        if (to) params.set("to", to);
+        return params.toString();
     }, [page, search, from, to]);
 
+    const showResult = useCallback((result: ApiResult) => {
+        setSales(result.data || []);
+        setTotalPages(pageCount(result));
+        setTotalBills(result.summary?.totalBills || 0);
+        setSummary(result.summary || null);
+    }, []);
+
+    const load = useCallback(async () => {
+        // Only the latest request may update state.
+        abortRef.current?.abort();
+        const controller = new AbortController();
+        abortRef.current = controller;
+
+        const cached = cacheGet(query);
+        let redirecting = false;
+        setError("");
+
+        if (cached) {
+            // Instant render from cache, then verify in the background.
+            showResult(cached.result);
+            setLoading(false);
+            setRefreshing(true);
+        } else {
+            setLoading(true);
+            setRefreshing(false);
+        }
+
+        try {
+            const { entry, changed } = await fetchSales(query, cached, controller.signal);
+            if (controller.signal.aborted) return;
+
+            if (changed) {
+                const pages = pageCount(entry.result);
+
+                // The requested page no longer exists (bills deleted elsewhere).
+                // Jump to the last valid page; the new `page` triggers a refetch.
+                if (page > pages) {
+                    redirecting = true;
+                    setTotalPages(pages);
+                    setPage(pages);
+                    return;
+                }
+
+                cacheSet(query, entry);
+                showResult(entry.result);
+            }
+        } catch (err) {
+            // Superseded or unmounted: a newer request owns the state now.
+            if (controller.signal.aborted) return;
+
+            // If we already show cached data, keep it when the background
+            // check fails (offline, server hiccup) instead of replacing it
+            // with an error screen.
+            if (!cached) {
+                setError(
+                    err instanceof Error ? err.message : "An unexpected error occurred."
+                );
+            }
+        } finally {
+            if (!controller.signal.aborted && !redirecting) {
+                setLoading(false);
+                setRefreshing(false);
+            }
+        }
+    }, [query, page, showResult]);
+
+    // NOTE: takes no arguments on purpose. It is passed straight to onClick
+    // handlers, and any parameter would receive the click event.
+    const reload = useCallback(() => {
+        void load();
+    }, [load]);
+
     useEffect(() => {
-        const timer = window.setTimeout(loadSales, 300);
-        return () => window.clearTimeout(timer);
-    }, [loadSales]);
+        // Debounce only while typing a NEW search. Page changes and cached
+        // queries go out immediately.
+        const delay =
+            !salesCache.has(query) && search !== lastSearchRef.current ? 300 : 0;
+        lastSearchRef.current = search;
+
+        const timer = window.setTimeout(load, delay);
+        return () => {
+            window.clearTimeout(timer);
+            // Inputs changed (or unmounted): drop the stale in-flight request.
+            abortRef.current?.abort();
+        };
+    }, [load, query, search]);
+
+    // Coming back to the tab: check for changes made by other users/devices.
+    useEffect(() => {
+        const onVisible = () => {
+            if (document.visibilityState === "visible") void load();
+        };
+        document.addEventListener("visibilitychange", onVisible);
+        return () => document.removeEventListener("visibilitychange", onVisible);
+    }, [load]);
 
     const clearFilters = useCallback(() => {
         setSearchState("");
@@ -315,10 +461,10 @@ function useSalesHistory() {
     }, []);
 
     return {
-        sales, loading, error, summary,
+        sales, loading, refreshing, error, summary,
         search, from, to, page, totalPages, totalBills,
         setSearch, setFrom, setTo, setPage,
-        clearFilters, reload: loadSales,
+        clearFilters, reload,
         hasFilters: Boolean(search || from || to),
     };
 }
@@ -349,7 +495,7 @@ const TH =
 
 export default function SalesHistory() {
     const {
-        sales, loading, error, summary,
+        sales, loading, refreshing, error, summary,
         search, from, to, page, totalPages, totalBills,
         setSearch, setFrom, setTo, setPage,
         clearFilters, reload, hasFilters,
@@ -388,6 +534,7 @@ export default function SalesHistory() {
     const handleSave = async (payload: UpdateSalePayload) => {
         if (!editing) return;
         await updateSale(editing.billSerialNumber, payload);
+        clearSalesHistoryCache(); // our own change: never show a stale copy
         setEditing(null);
         reload();
     };
@@ -395,18 +542,33 @@ export default function SalesHistory() {
     const handleDelete = async () => {
         if (!deleting) return;
         await deleteSale(deleting.billSerialNumber);
+        clearSalesHistoryCache();
         setDeleting(null);
         setExpanded(null);
 
         // Deleted the last bill on this page: step back one page.
+        // (If bills vanish elsewhere, the hook also clamps to the last page.)
         if (sales.length === 1 && page > 1) setPage(page - 1);
         else reload();
     };
 
+    // Collapse any open invoice and return to the top when changing page.
+    const handlePageChange = useCallback(
+        (next: number) => {
+            setExpanded(null);
+            setPage(next);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+        },
+        [setPage]
+    );
+
+    // Show the bar only when there is more than one page and no load error.
+    const showPagination = !error && totalPages > 1;
+
     return (
         <main className="min-h-screen bg-gradient-to-br from-slate-100 via-slate-50 to-indigo-50/70 px-4 py-6 text-slate-800 sm:px-6 lg:px-8">
             <div className="mx-auto max-w-[1400px] space-y-6">
-                <PageHeader loading={loading} onRefresh={reload} />
+                <PageHeader loading={loading || refreshing} onRefresh={reload} />
 
                 {summary && !error && <SummaryBar summary={summary} />}
 
@@ -433,7 +595,7 @@ export default function SalesHistory() {
                             <span className="rounded-full bg-slate-200/70 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
                                 {totalBills.toLocaleString("en-PK")}
                             </span>
-                            {loading && (
+                            {(loading || refreshing) && (
                                 <Loader2 size={16} className="animate-spin text-slate-400" aria-label="Loading" />
                             )}
                         </div>
@@ -491,12 +653,14 @@ export default function SalesHistory() {
                         </div>
                     )}
 
-                    <Pagination
-                        page={page}
-                        totalPages={totalPages}
-                        loading={loading}
-                        onChange={setPage}
-                    />
+                    {showPagination && (
+                        <Pagination
+                            page={page}
+                            totalPages={totalPages}
+                            loading={loading}
+                            onChange={handlePageChange}
+                        />
+                    )}
                 </section>
             </div>
 
@@ -700,23 +864,27 @@ function Pagination({
     loading: boolean;
     onChange: (page: number) => void;
 }) {
+    // Defensive guard: never render a pagination bar for a single page.
+    if (totalPages <= 1) return null;
+
+    // Keep the displayed page and button targets inside the valid range.
+    const current = Math.min(Math.max(page, 1), totalPages);
+
     return (
         <nav
             aria-label="Pagination"
             className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm"
         >
-            <p className="text-sm text-slate-500">
-                Page <span className="font-semibold text-slate-900">{page}</span> of{" "}
-                <span className="font-semibold text-slate-900">
-                    {Math.max(totalPages, 1)}
-                </span>
+            <p className="text-sm text-slate-500" aria-live="polite">
+                Page <span className="font-semibold text-slate-900">{current}</span> of{" "}
+                <span className="font-semibold text-slate-900">{totalPages}</span>
             </p>
 
             <div className="flex gap-2">
                 <button
                     type="button"
-                    disabled={page <= 1 || loading}
-                    onClick={() => onChange(Math.max(1, page - 1))}
+                    disabled={current <= 1 || loading}
+                    onClick={() => onChange(current - 1)}
                     className={`${BTN_SECONDARY} ${BTN_SIZE}`}
                 >
                     Previous
@@ -724,8 +892,8 @@ function Pagination({
 
                 <button
                     type="button"
-                    disabled={page >= totalPages || loading}
-                    onClick={() => onChange(page + 1)}
+                    disabled={current >= totalPages || loading}
+                    onClick={() => onChange(current + 1)}
                     className={`${BTN_PRIMARY} ${BTN_SIZE}`}
                 >
                     Next
