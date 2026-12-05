@@ -1,15 +1,19 @@
-import React, { memo, useCallback, useEffect, useMemo, useState } from "react";
+import React, {
+    memo,
+    useCallback,
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react";
 import { PrintInvoice } from "./PrintInvoice";
 import type { CartItem, ClientProfile } from "../utils/types";
 import {
     Search, ChevronDown, ChevronUp, CalendarDays, Gem, RefreshCw, Loader2, X,
     Package, Phone, Wallet, ReceiptText, UserRound, Scale, Coins, Hammer,
-    Layers3, Pencil, Printer, Trash2,
+    Layers3, Pencil, Printer, Trash2, MoreVertical,
 } from "lucide-react";
 
-/* ------------------------------------------------------------------ */
-/* TYPES                                                              */
-/* ------------------------------------------------------------------ */
 
 type MoneyValue = string | number | null | undefined;
 
@@ -320,12 +324,32 @@ function useSalesHistory() {
 }
 
 /* ------------------------------------------------------------------ */
+/* DESIGN TOKENS (one accent: amber; everything else neutral stone)    */
+/* ------------------------------------------------------------------ */
+
+const FOCUS =
+    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2";
+
+const BTN_BASE = `inline-flex items-center justify-center gap-2 rounded-lg text-sm font-semibold transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS}`;
+const BTN_PRIMARY = `${BTN_BASE} bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-600/20 hover:from-indigo-700 hover:to-violet-700`;
+const BTN_SECONDARY = `${BTN_BASE} border border-slate-200 bg-white text-slate-700 shadow-sm hover:border-indigo-200 hover:bg-indigo-50/70 hover:text-indigo-700`;
+const BTN_DANGER = `${BTN_BASE} bg-red-700 text-white shadow-sm hover:bg-red-800`;
+const BTN_SIZE = "h-10 px-4";
+const BTN_SIZE_LG = "h-11 px-4";
+
+const INPUT_CLS =
+    "h-11 w-full rounded-xl border border-slate-200 bg-white/90 px-3 text-sm text-slate-900 shadow-sm outline-none transition placeholder:text-slate-400 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10";
+
+const TH =
+    "px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500";
+
+/* ------------------------------------------------------------------ */
 /* PAGE                                                               */
 /* ------------------------------------------------------------------ */
 
 export default function SalesHistory() {
     const {
-        sales, loading, error,
+        sales, loading, error, summary,
         search, from, to, page, totalPages, totalBills,
         setSearch, setFrom, setTo, setPage,
         clearFilters, reload, hasFilters,
@@ -380,9 +404,11 @@ export default function SalesHistory() {
     };
 
     return (
-        <main className="min-h-screen bg-[#F5F7FB] px-4 py-5 text-slate-800 sm:px-6 lg:px-8">
-            <div className="mx-auto max-w-[1500px] space-y-5">
+        <main className="min-h-screen bg-gradient-to-br from-slate-100 via-slate-50 to-indigo-50/70 px-4 py-6 text-slate-800 sm:px-6 lg:px-8">
+            <div className="mx-auto max-w-[1400px] space-y-6">
                 <PageHeader loading={loading} onRefresh={reload} />
+
+                {summary && !error && <SummaryBar summary={summary} />}
 
                 <FiltersBar
                     search={search}
@@ -395,23 +421,22 @@ export default function SalesHistory() {
                     onClear={clearFilters}
                 />
 
-                <section className="space-y-3">
-                    <div className="flex items-center justify-between gap-2 px-1">
-                        <div className="flex items-center gap-2">
-                            <h2 className="text-base font-bold text-slate-950 sm:text-lg">
+                <section aria-labelledby="invoices-heading" className="space-y-4">
+                    <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                            <h2
+                                id="invoices-heading"
+                                className="text-lg font-semibold text-slate-900"
+                            >
                                 Invoices
                             </h2>
-                            <span className="rounded-full bg-slate-200/70 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
+                            <span className="rounded-full bg-slate-200/70 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
                                 {totalBills.toLocaleString("en-PK")}
                             </span>
                             {loading && (
-                                <Loader2 size={14} className="animate-spin text-slate-400" />
+                                <Loader2 size={16} className="animate-spin text-slate-400" aria-label="Loading" />
                             )}
                         </div>
-
-                        <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-500">
-                            Page {page} / {Math.max(totalPages, 1)}
-                        </span>
                     </div>
 
                     {error ? (
@@ -419,18 +444,50 @@ export default function SalesHistory() {
                     ) : !loading && sales.length === 0 ? (
                         <EmptyState hasFilters={hasFilters} onClear={clearFilters} />
                     ) : (
-                        <div className={`space-y-3 transition-opacity ${loading ? "opacity-60" : ""}`}>
-                            {sales.map((sale) => (
-                                <MemoInvoiceCard
-                                    key={sale.billSerialNumber}
-                                    sale={sale}
-                                    isOpen={expanded === sale.billSerialNumber}
-                                    onToggle={toggle}
-                                    onEdit={openEdit}
-                                    onDelete={openDelete}
-                                    onPrint={openPrint}
-                                />
-                            ))}
+                        <div className={`transition-opacity ${loading ? "opacity-60" : ""}`}>
+                            {/* Desktop / laptop: table */}
+                            <div className="hidden overflow-hidden rounded-2xl border border-white/80 bg-white shadow-lg shadow-slate-200/60 lg:block">
+                                <table className="w-full border-collapse text-left">
+                                    <thead>
+                                        <tr className="border-b border-slate-200 bg-slate-50/70">
+                                            <th className={TH}>Invoice</th>
+                                            <th className={TH}>Customer</th>
+                                            <th className={`${TH} text-center`}>Items</th>
+                                            <th className={`${TH} text-right`}>Advance paid</th>
+                                            <th className={`${TH} text-right`}>Remaining</th>
+                                            <th className={`${TH} text-right`}>Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {sales.map((sale) => (
+                                            <MemoInvoiceRow
+                                                key={sale.billSerialNumber}
+                                                sale={sale}
+                                                isOpen={expanded === sale.billSerialNumber}
+                                                onToggle={toggle}
+                                                onEdit={openEdit}
+                                                onDelete={openDelete}
+                                                onPrint={openPrint}
+                                            />
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            {/* Tablet / mobile: cards */}
+                            <div className="space-y-3 lg:hidden">
+                                {sales.map((sale) => (
+                                    <MemoInvoiceCard
+                                        key={sale.billSerialNumber}
+                                        sale={sale}
+                                        isOpen={expanded === sale.billSerialNumber}
+                                        onToggle={toggle}
+                                        onEdit={openEdit}
+                                        onDelete={openDelete}
+                                        onPrint={openPrint}
+                                    />
+                                ))}
+                            </div>
                         </div>
                     )}
 
@@ -468,7 +525,7 @@ export default function SalesHistory() {
 }
 
 /* ------------------------------------------------------------------ */
-/* COMPONENTS: page header, filters, list                             */
+/* COMPONENTS: page header, summary, filters, pagination, states       */
 /* ------------------------------------------------------------------ */
 
 function PageHeader({
@@ -481,15 +538,15 @@ function PageHeader({
     return (
         <header className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-slate-900 text-white shadow-sm">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-600 via-violet-600 to-fuchsia-600 text-white shadow-lg shadow-indigo-600/25">
                     <ReceiptText size={21} />
                 </div>
 
                 <div>
-                    <h1 className="text-xl font-bold tracking-tight text-slate-950 sm:text-2xl">
+                    <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
                         Sales History
                     </h1>
-                    <p className="text-xs text-slate-500 sm:text-sm">
+                    <p className="text-sm text-slate-500">
                         Invoices, customers and jewellery items sold
                     </p>
                 </div>
@@ -499,12 +556,42 @@ function PageHeader({
                 type="button"
                 onClick={onRefresh}
                 disabled={loading}
-                className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60 sm:px-4"
+                title="Reload invoices"
+                className={`${BTN_SECONDARY} ${BTN_SIZE}`}
             >
-                <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
+                <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
                 <span className="hidden sm:inline">Refresh</span>
+                <span className="sr-only sm:hidden">Refresh</span>
             </button>
         </header>
+    );
+}
+
+function SummaryBar({ summary }: { summary: Summary }) {
+    const stats = [
+        { label: "Total bills", value: summary.totalBills.toLocaleString("en-PK") },
+        { label: "Total sales", value: money(summary.totalSales) },
+        { label: "Advance received", value: money(summary.totalAdvancePaid) },
+        { label: "Remaining balance", value: money(summary.totalRemainingBalance) },
+    ];
+
+    return (
+        <section
+            aria-label="Summary"
+            className="grid grid-cols-2 divide-slate-200 overflow-hidden rounded-2xl border border-white/80 bg-white/90 shadow-lg shadow-slate-200/60 backdrop-blur-sm lg:grid-cols-4 lg:divide-x"
+        >
+            {stats.map((stat, i) => (
+                <div
+                    key={stat.label}
+                    className={`min-w-0 px-4 py-3.5 sm:px-5 ${i % 2 === 1 ? "border-l border-slate-200 lg:border-l-0" : ""} ${i > 1 ? "border-t border-slate-200 lg:border-t-0" : ""}`}
+                >
+                    <p className="text-xs font-medium text-slate-500">{stat.label}</p>
+                    <p className="mt-1 break-words text-base font-semibold text-slate-900 sm:text-lg">
+                        {stat.value}
+                    </p>
+                </div>
+            ))}
+        </section>
     );
 }
 
@@ -528,20 +615,28 @@ function FiltersBar({
     onClear: () => void;
 }) {
     return (
-        <section className="rounded-2xl border border-slate-200/80 bg-white p-3 shadow-sm sm:p-4">
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-[minmax(260px,1fr)_180px_180px_auto]">
-                <div className="relative md:col-span-2 xl:col-span-1">
-                    <Search
-                        size={17}
-                        className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
-                    />
-                    <input
-                        value={search}
-                        onChange={(e) => onSearch(e.target.value)}
-                        placeholder="Search bill number, customer, phone or item code"
-                        className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-10 pr-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-slate-400 focus:bg-white focus:ring-4 focus:ring-slate-100"
-                    />
-                </div>
+        <section
+            aria-label="Filters"
+            className="rounded-2xl border border-white/80 bg-white/90 p-4 shadow-lg shadow-slate-200/50 backdrop-blur-sm"
+        >
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(260px,1fr)_180px_180px_auto] lg:items-end">
+                <label className="block sm:col-span-2 lg:col-span-1">
+                    <span className="mb-1 block text-xs font-semibold text-slate-600">
+                        Search
+                    </span>
+                    <span className="relative block">
+                        <Search
+                            size={17}
+                            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                        />
+                        <input
+                            value={search}
+                            onChange={(e) => onSearch(e.target.value)}
+                            placeholder="Bill number, customer, phone or item code"
+                            className={`${INPUT_CLS} pl-10`}
+                        />
+                    </span>
+                </label>
 
                 <DateFilter label="From date" value={from} max={to || undefined} onChange={onFrom} />
                 <DateFilter label="To date" value={to} min={from || undefined} onChange={onTo} />
@@ -550,10 +645,10 @@ function FiltersBar({
                     type="button"
                     onClick={onClear}
                     disabled={!hasFilters}
-                    className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 md:col-span-2 xl:col-span-1"
+                    className={`${BTN_SECONDARY} ${BTN_SIZE_LG} sm:col-span-2 lg:col-span-1`}
                 >
-                    <X size={15} />
-                    Clear
+                    <X size={16} />
+                    Clear filters
                 </button>
             </div>
         </section>
@@ -574,24 +669,22 @@ function DateFilter({
     onChange: (value: string) => void;
 }) {
     return (
-        <label className="relative block">
-            <span className="absolute -top-2 left-3 z-10 bg-white px-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                {label}
+        <label className="block">
+            <span className="mb-1 block text-xs font-semibold text-slate-600">{label}</span>
+            <span className="relative block">
+                <CalendarDays
+                    size={16}
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                />
+                <input
+                    type="date"
+                    value={value}
+                    min={min}
+                    max={max}
+                    onChange={(event) => onChange(event.target.value)}
+                    className={`${INPUT_CLS} pl-10`}
+                />
             </span>
-
-            <CalendarDays
-                size={16}
-                className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
-            />
-
-            <input
-                type="date"
-                value={value}
-                min={min}
-                max={max}
-                onChange={(event) => onChange(event.target.value)}
-                className="h-11 w-full rounded-xl border border-slate-200 bg-white pl-10 pr-3 text-sm text-slate-700 outline-none transition focus:border-slate-400 focus:ring-4 focus:ring-slate-100"
-            />
         </label>
     );
 }
@@ -608,10 +701,13 @@ function Pagination({
     onChange: (page: number) => void;
 }) {
     return (
-        <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
-            <p className="text-xs text-slate-500">
-                Page <span className="font-semibold text-slate-800">{page}</span> of{" "}
-                <span className="font-semibold text-slate-800">
+        <nav
+            aria-label="Pagination"
+            className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm"
+        >
+            <p className="text-sm text-slate-500">
+                Page <span className="font-semibold text-slate-900">{page}</span> of{" "}
+                <span className="font-semibold text-slate-900">
                     {Math.max(totalPages, 1)}
                 </span>
             </p>
@@ -621,7 +717,7 @@ function Pagination({
                     type="button"
                     disabled={page <= 1 || loading}
                     onClick={() => onChange(Math.max(1, page - 1))}
-                    className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                    className={`${BTN_SECONDARY} ${BTN_SIZE}`}
                 >
                     Previous
                 </button>
@@ -630,12 +726,12 @@ function Pagination({
                     type="button"
                     disabled={page >= totalPages || loading}
                     onClick={() => onChange(page + 1)}
-                    className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+                    className={`${BTN_PRIMARY} ${BTN_SIZE}`}
                 >
                     Next
                 </button>
             </div>
-        </div>
+        </nav>
     );
 }
 
@@ -647,12 +743,15 @@ function ErrorState({
     onRetry: () => void;
 }) {
     return (
-        <div className="rounded-2xl border border-red-200 bg-white p-10 text-center shadow-sm">
-            <p className="font-semibold text-red-600">{message}</p>
+        <div
+            role="alert"
+            className="rounded-xl border border-red-200 bg-white p-10 text-center shadow-sm"
+        >
+            <p className="font-semibold text-red-700">{message}</p>
             <button
                 type="button"
                 onClick={onRetry}
-                className="mt-4 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-700"
+                className={`${BTN_PRIMARY} ${BTN_SIZE_LG} mt-4`}
             >
                 Try again
             </button>
@@ -668,11 +767,11 @@ function EmptyState({
     onClear: () => void;
 }) {
     return (
-        <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-16 text-center">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-slate-400">
+        <div className="rounded-xl border border-dashed border-slate-300 bg-white px-6 py-16 text-center">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-slate-100 text-slate-400">
                 <Package size={25} />
             </div>
-            <h3 className="mt-4 font-bold text-slate-800">No sales found</h3>
+            <h3 className="mt-4 font-semibold text-slate-900">No sales found</h3>
             <p className="mt-1 text-sm text-slate-500">
                 No invoices match these search or date filters.
             </p>
@@ -680,7 +779,7 @@ function EmptyState({
                 <button
                     type="button"
                     onClick={onClear}
-                    className="mt-4 text-sm font-semibold text-slate-800 underline underline-offset-4"
+                    className={`${BTN_SECONDARY} ${BTN_SIZE_LG} mt-5`}
                 >
                     Clear filters
                 </button>
@@ -690,24 +789,135 @@ function EmptyState({
 }
 
 /* ------------------------------------------------------------------ */
-/* COMPONENTS: invoice row and details                                */
+/* COMPONENTS: invoice row (desktop), card (mobile), actions           */
 /* ------------------------------------------------------------------ */
 
 function getStatus(remaining: number) {
     if (remaining > 0)
-        return { label: "Pending", cls: "bg-rose-50 text-rose-600 ring-rose-100" };
+        return {
+            label: "Pending",
+            cls: "border-red-200 bg-red-50 text-red-700",
+            dot: "bg-red-500",
+        };
     if (remaining < 0)
-        return { label: "Overpaid", cls: "bg-sky-50 text-sky-600 ring-sky-100" };
-    return { label: "Paid", cls: "bg-emerald-50 text-emerald-600 ring-emerald-100" };
+        return {
+            label: "Overpaid",
+            cls: "border-slate-300 bg-slate-100 text-slate-700",
+            dot: "bg-slate-500",
+        };
+    return {
+        label: "Paid",
+        cls: "border-emerald-200 bg-emerald-50 text-emerald-700",
+        dot: "bg-emerald-500",
+    };
 }
 
-function InvoiceCard({
+function StatusBadge({ remaining }: { remaining: number }) {
+    const status = getStatus(remaining);
+    return (
+        <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${status.cls}`}
+        >
+            <span className={`h-1.5 w-1.5 rounded-full ${status.dot}`} aria-hidden="true" />
+            {status.label}
+        </span>
+    );
+}
+
+/** Three-dot menu: holds the less frequent actions (Edit, Delete). */
+function ActionMenu({
+    sale,
+    onEdit,
+    onDelete,
+}: {
+    sale: Sale;
+    onEdit: (sale: Sale) => void;
+    onDelete: (sale: Sale) => void;
+}) {
+    const [open, setOpen] = useState(false);
+    const ref = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (!open) return;
+
+        const onDown = (e: MouseEvent) => {
+            if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+        };
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key === "Escape") setOpen(false);
+        };
+
+        document.addEventListener("mousedown", onDown);
+        document.addEventListener("keydown", onKey);
+        return () => {
+            document.removeEventListener("mousedown", onDown);
+            document.removeEventListener("keydown", onKey);
+        };
+    }, [open]);
+
+    const itemCls = `flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-sm font-medium ${FOCUS} focus-visible:ring-inset focus-visible:ring-offset-0`;
+
+    return (
+        <div ref={ref} className="relative">
+            <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={open}
+                aria-label={`More actions for bill ${sale.billSerialNumber}`}
+                title="More actions"
+                onClick={() => setOpen((o) => !o)}
+                className={`${BTN_SECONDARY} h-10 w-10 shrink-0 px-0 sm:h-10 sm:w-10 max-lg:h-11 max-lg:w-11`}
+            >
+                <MoreVertical size={18} />
+            </button>
+
+            {open && (
+                <div
+                    role="menu"
+                    className="absolute right-0 z-30 mt-1.5 w-48 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-xl shadow-slate-900/10"
+                >
+                    <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                            setOpen(false);
+                            onEdit(sale);
+                        }}
+                        className={`${itemCls} text-slate-700 hover:bg-slate-50`}
+                    >
+                        <Pencil size={16} className="text-slate-500" />
+                        Edit bill
+                    </button>
+
+                    <div className="my-1 border-t border-slate-100" />
+
+                    <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                            setOpen(false);
+                            onDelete(sale);
+                        }}
+                        className={`${itemCls} text-red-700 hover:bg-red-50`}
+                    >
+                        <Trash2 size={16} />
+                        Delete bill
+                    </button>
+                </div>
+            )}
+        </div>
+    );
+}
+
+/** Same three controls, same order, for every record: Details · Print · More. */
+function RowActions({
     sale,
     isOpen,
     onToggle,
     onEdit,
     onDelete,
     onPrint,
+    large,
 }: {
     sale: Sale;
     isOpen: boolean;
@@ -715,120 +925,188 @@ function InvoiceCard({
     onEdit: (sale: Sale) => void;
     onDelete: (sale: Sale) => void;
     onPrint: (sale: Sale) => void;
+    large?: boolean;
 }) {
-    const remaining = Number(sale.finalTotal || 0);
-    const hasOutstanding = remaining > 0; // positive = customer still owes money
-    const status = getStatus(remaining);
-    const itemCount = sale.items?.length || 0;
+    const size = large ? BTN_SIZE_LG : BTN_SIZE;
 
     return (
-        <article
-            className={`overflow-hidden rounded-2xl border bg-white transition-all duration-200 ${isOpen
-                ? "border-slate-400 shadow-lg shadow-slate-200/70 ring-2 ring-slate-200"
-                : "border-slate-200/80 shadow-sm hover:border-slate-300 hover:shadow-md"
-                }`}
-        >
+        <div className={`flex items-center gap-2 ${large ? "w-full" : "justify-end"}`}>
             <button
                 type="button"
                 onClick={() => onToggle(sale.billSerialNumber)}
                 aria-expanded={isOpen}
-                className={`grid w-full grid-cols-1 gap-4 p-4 text-left transition-colors sm:p-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(150px,0.8fr)_minmax(230px,1fr)_auto] lg:items-center ${isOpen ? "bg-slate-100/90" : "bg-white hover:bg-slate-50"
-                    }`}
+                title={isOpen ? "Hide invoice details" : "Show invoice details"}
+                className={`${BTN_SECONDARY} ${size} ${large ? "flex-1" : ""}`}
             >
-                {/* Invoice number and date */}
-                <div className="flex min-w-0 items-center gap-3">
-                    <div
-                        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${isOpen
-                            ? "bg-slate-700 text-white shadow-md shadow-slate-300"
-                            : "bg-slate-100 text-slate-600"
-                            }`}
-                    >
-                        <ReceiptText size={19} />
-                    </div>
+                {isOpen ? "Hide" : "Details"}
+                {isOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+            </button>
 
+            <button
+                type="button"
+                onClick={() => onPrint(sale)}
+                title="Print this invoice"
+                className={`${BTN_PRIMARY} ${size} ${large ? "flex-1" : ""}`}
+            >
+                <Printer size={16} />
+                Print
+            </button>
+
+            <ActionMenu sale={sale} onEdit={onEdit} onDelete={onDelete} />
+        </div>
+    );
+}
+
+interface InvoiceItemProps {
+    sale: Sale;
+    isOpen: boolean;
+    onToggle: (id: string) => void;
+    onEdit: (sale: Sale) => void;
+    onDelete: (sale: Sale) => void;
+    onPrint: (sale: Sale) => void;
+}
+
+/* Desktop table row (+ expandable detail row) */
+function InvoiceRow({ sale, isOpen, onToggle, onEdit, onDelete, onPrint }: InvoiceItemProps) {
+    const remaining = Number(sale.finalTotal || 0);
+    const hasOutstanding = remaining > 0; // positive = customer still owes money
+    const itemCount = sale.items?.length || 0;
+
+    return (
+        <>
+            <tr
+                className={`border-b border-slate-100 transition-colors ${isOpen ? "bg-slate-50" : "hover:bg-slate-50/60"}`}
+            >
+                <td className="px-4 py-4 align-middle">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-slate-900">{sale.billSerialNumber}</span>
+                        <StatusBadge remaining={remaining} />
+                    </div>
+                    <p className="mt-1 text-xs text-slate-500">{dateText(sale.createdAt)}</p>
+                </td>
+
+                <td className="px-4 py-4 align-middle">
+                    <p className="max-w-[220px] truncate text-sm font-medium text-slate-900">
+                        {sale.customer?.name || "Unknown customer"}
+                    </p>
+                    <p className="mt-0.5 flex items-center gap-1 text-xs text-slate-500">
+                        <Phone size={12} />
+                        {sale.customer?.phone || "No phone"}
+                    </p>
+                </td>
+
+                <td className="px-4 py-4 text-center align-middle text-sm text-slate-700">
+                    {itemCount}
+                </td>
+
+                <td className="whitespace-nowrap px-4 py-4 text-right align-middle text-sm font-medium text-slate-900">
+                    {money(sale.advancePaid)}
+                </td>
+
+                <td
+                    className={`whitespace-nowrap px-4 py-4 text-right align-middle text-sm font-semibold ${hasOutstanding ? "text-red-700" : "text-emerald-700"}`}
+                >
+                    {money(sale.finalTotal)}
+                </td>
+
+                <td className="px-4 py-4 align-middle">
+                    <RowActions
+                        sale={sale}
+                        isOpen={isOpen}
+                        onToggle={onToggle}
+                        onEdit={onEdit}
+                        onDelete={onDelete}
+                        onPrint={onPrint}
+                    />
+                </td>
+            </tr>
+
+            {isOpen && (
+                <tr className="border-b border-slate-200 bg-slate-50">
+                    <td colSpan={6} className="p-5">
+                        <InvoiceDetails sale={sale} />
+                    </td>
+                </tr>
+            )}
+        </>
+    );
+}
+
+// memo: collapsed rows don't re-render when another row is toggled.
+const MemoInvoiceRow = memo(InvoiceRow);
+
+/* Tablet / mobile card */
+function InvoiceCard({ sale, isOpen, onToggle, onEdit, onDelete, onPrint }: InvoiceItemProps) {
+    const remaining = Number(sale.finalTotal || 0);
+    const hasOutstanding = remaining > 0;
+    const itemCount = sale.items?.length || 0;
+
+    return (
+        <article
+            className={`rounded-2xl border bg-white shadow-md shadow-slate-200/50 transition ${isOpen ? "border-indigo-300 ring-2 ring-indigo-500/10" : "border-slate-200 hover:border-indigo-200"}`}
+        >
+            <div className="space-y-4 p-4">
+                <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                            <p className={`truncate font-bold ${isOpen ? "text-slate-950" : "text-slate-900"}`}>
-                                {sale.billSerialNumber}
-                            </p>
-
-                            {isOpen && (
-                                <span className="rounded-full bg-slate-700 px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-white shadow-sm">
-                                    Open
-                                </span>
-                            )}
-
-                            <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ring-1 ring-inset ${status.cls}`}>
-                                {status.label}
-                            </span>
-                        </div>
-
-                        <p className="mt-1 text-xs text-slate-500">{dateText(sale.createdAt)}</p>
+                        <p className="break-words font-semibold text-slate-900">
+                            {sale.billSerialNumber}
+                        </p>
+                        <p className="mt-0.5 text-xs text-slate-500">{dateText(sale.createdAt)}</p>
                     </div>
+                    <StatusBadge remaining={remaining} />
                 </div>
 
-                {/* Customer */}
-                <div className="flex min-w-0 items-center gap-2.5">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-indigo-600">
-                        <UserRound size={16} />
-                    </div>
-
+                <div className="flex items-center gap-2.5">
+                    <UserRound size={16} className="shrink-0 text-slate-400" />
                     <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-slate-800">
+                        <p className="truncate text-sm font-medium text-slate-900">
                             {sale.customer?.name || "Unknown customer"}
                         </p>
-                        <p className="mt-0.5 flex items-center gap-1 text-xs text-slate-400">
-                            <Phone size={11} />
+                        <p className="mt-0.5 flex items-center gap-1 text-xs text-slate-500">
+                            <Phone size={12} />
                             {sale.customer?.phone || "No phone"}
                         </p>
                     </div>
                 </div>
 
-                {/* Advance and remaining */}
-                <div className="grid grid-cols-2 gap-3">
+                <dl className="grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-3">
                     <div className="min-w-0">
-                        <p className="text-xs text-slate-400">Advance Paid</p>
-                        <p className="mt-1 break-words text-sm font-extrabold tracking-tight text-slate-950">
+                        <dt className="text-xs text-slate-500">Advance paid</dt>
+                        <dd className="mt-0.5 break-words text-sm font-semibold text-slate-900">
                             {money(sale.advancePaid)}
-                        </p>
+                        </dd>
                     </div>
-
                     <div className="min-w-0">
-                        <p className="text-xs text-slate-400">Remaining Amount</p>
-                        <p className={`mt-1 break-words text-sm font-extrabold tracking-tight ${hasOutstanding ? "text-red-600" : "text-green-600"}`}>
+                        <dt className="text-xs text-slate-500">Remaining amount</dt>
+                        <dd
+                            className={`mt-0.5 break-words text-sm font-semibold ${hasOutstanding ? "text-red-700" : "text-emerald-700"}`}
+                        >
                             {money(sale.finalTotal)}
-                        </p>
+                        </dd>
                     </div>
+                </dl>
 
-                    <div className="col-span-2 flex flex-wrap items-center justify-between gap-2">
-                        <span className="inline-flex rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">
-                            {itemCount} {itemCount === 1 ? "item" : "items"}
-                        </span>
+                <p className="text-xs text-slate-500">
+                    {itemCount} {itemCount === 1 ? "item" : "items"}
+                    {sale.sellerName ? ` · Seller: ${sale.sellerName}` : ""}
+                </p>
 
-                        {sale.sellerName && (
-                            <p className="text-xs text-slate-400">Seller: {sale.sellerName}</p>
-                        )}
-                    </div>
+                <RowActions
+                    large
+                    sale={sale}
+                    isOpen={isOpen}
+                    onToggle={onToggle}
+                    onEdit={onEdit}
+                    onDelete={onDelete}
+                    onPrint={onPrint}
+                />
+            </div>
+
+            {isOpen && (
+                <div className="border-t border-slate-200 bg-slate-50 p-4">
+                    <InvoiceDetails sale={sale} />
                 </div>
-
-                {/* Chevron (desktop) */}
-                <div className="hidden h-9 w-9 items-center justify-center rounded-full border border-slate-200 text-slate-500 lg:flex">
-                    {isOpen ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
-                </div>
-
-                {/* Footer (mobile) */}
-                <div className="flex items-center justify-between border-t border-slate-100 pt-3 text-xs text-slate-500 sm:hidden">
-                    <span>{sale.sellerName ? `Seller: ${sale.sellerName}` : "Sale invoice"}</span>
-
-                    <span className="inline-flex items-center gap-1 font-semibold text-slate-700">
-                        {isOpen ? "Hide details" : "View details"}
-                        {isOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                    </span>
-                </div>
-            </button>
-
-            {/* Details are only mounted when open */}
-            {isOpen && <InvoiceDetails sale={sale} onEdit={onEdit} onDelete={onDelete} onPrint={onPrint} />}
+            )}
         </article>
     );
 }
@@ -836,109 +1114,54 @@ function InvoiceCard({
 // memo: collapsed cards don't re-render when another card is toggled.
 const MemoInvoiceCard = memo(InvoiceCard);
 
-function InvoiceActions({
-    sale,
-    onEdit,
-    onDelete,
-    onPrint,
-}: {
-    sale: Sale;
-    onEdit: (sale: Sale) => void;
-    onDelete: (sale: Sale) => void;
-    onPrint: (sale: Sale) => void;
-}) {
-    const base =
-        "inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border px-3.5 text-sm font-semibold shadow-sm transition";
+/* ------------------------------------------------------------------ */
+/* COMPONENTS: invoice details                                        */
+/* ------------------------------------------------------------------ */
 
-    return (
-        <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
-            <button
-                type="button"
-                onClick={() => onPrint(sale)}
-                className={`${base} border-slate-200 bg-white text-slate-700 hover:bg-slate-50`}
-            >
-                <Printer size={15} />
-                Print
-            </button>
-
-            <button
-                type="button"
-                onClick={() => onEdit(sale)}
-                className={`${base} border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100`}
-            >
-                <Pencil size={15} />
-                Edit
-            </button>
-
-            <button
-                type="button"
-                onClick={() => onDelete(sale)}
-                className={`${base} border-red-200 bg-red-50 text-red-600 hover:bg-red-100`}
-            >
-                <Trash2 size={15} />
-                Delete
-            </button>
-        </div>
-    );
-}
-
-function InvoiceDetails({
-    sale,
-    onEdit,
-    onDelete,
-    onPrint,
-}: {
-    sale: Sale;
-    onEdit: (sale: Sale) => void;
-    onDelete: (sale: Sale) => void;
-    onPrint: (sale: Sale) => void;
-}) {
+function InvoiceDetails({ sale }: { sale: Sale }) {
     const itemCount = sale.items?.length || 0;
 
     return (
-        <div className="border-t border-indigo-200 bg-gradient-to-b from-indigo-50/70 via-slate-50 to-white p-4 sm:p-5">
-            <InvoiceActions sale={sale} onEdit={onEdit} onDelete={onDelete} onPrint={onPrint} />
-
+        <div className="space-y-5">
             {/* Bill payment summary */}
-            <div className="mb-5 overflow-hidden rounded-xl border border-blue-200 bg-white shadow-sm">
-                <div className="flex items-center gap-2 border-b border-blue-100 bg-blue-50 px-3 py-3">
-                    <Wallet size={16} className="text-blue-600" />
-                    <h3 className="text-sm font-bold text-blue-950">Bill payment summary</h3>
-                </div>
+            <section aria-label="Bill payment summary">
+                <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-900">
+                    <Wallet size={16} className="text-slate-500" />
+                    Bill payment summary
+                </h3>
 
-                <div className="grid grid-cols-2 gap-2 bg-blue-50/40 p-3 sm:grid-cols-4">
+                <dl className="grid grid-cols-1 divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white sm:grid-cols-3 sm:divide-x sm:divide-y-0">
                     <BillValue
-                        label="Total Discount"
+                        label="Total discount"
                         value={money(Number(sale.extraDiscount || 0) + Number(sale.discount || 0))}
                     />
                     <BillValue label="Exchange value" value={money(sale.exchangeValue)} />
                     <BillValue label="Advance paid" value={money(sale.advancePaid)} />
-                </div>
-            </div>
+                </dl>
+            </section>
 
-            {/* Items header */}
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-violet-200 bg-violet-50 px-3 py-3">
-                <div className="flex items-center gap-2">
-                    <Gem size={16} className="text-violet-600" />
-                    <h3 className="text-sm font-bold text-violet-950">Items in this invoice</h3>
-                </div>
+            {/* Items */}
+            <section aria-label="Items in this invoice">
+                <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-900">
+                    <Gem size={16} className="text-slate-500" />
+                    Items in this invoice
+                    <span className="rounded-full bg-slate-200/70 px-2 py-0.5 text-xs font-semibold text-slate-700">
+                        {itemCount}
+                    </span>
+                </h3>
 
-                <span className="rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-violet-700 ring-1 ring-violet-200">
-                    {itemCount} recorded
-                </span>
-            </div>
-
-            {itemCount ? (
-                <div className="space-y-3">
-                    {sale.items.map((item, index) => (
-                        <SoldItemCard key={item.id} item={item} index={index} />
-                    ))}
-                </div>
-            ) : (
-                <div className="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-400">
-                    No item details were saved for this bill.
-                </div>
-            )}
+                {itemCount ? (
+                    <div className="space-y-3">
+                        {sale.items.map((item, index) => (
+                            <SoldItemCard key={item.id} item={item} index={index} />
+                        ))}
+                    </div>
+                ) : (
+                    <div className="rounded-lg border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-500">
+                        No item details were saved for this bill.
+                    </div>
+                )}
+            </section>
         </div>
     );
 }
@@ -956,31 +1179,31 @@ function SoldItemCard({
         Boolean(item.beadDetails);
 
     return (
-        <div className="overflow-hidden rounded-xl border border-violet-200 bg-white shadow-sm shadow-violet-100/70">
-            <div className="flex flex-col gap-3 border-b border-violet-100 bg-violet-50/70 p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="rounded-lg border border-slate-200 bg-white">
+            <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between">
                 <div className="flex min-w-0 items-start gap-3">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-violet-600 text-xs font-bold text-white shadow-sm">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-xs font-semibold text-slate-600">
                         {String(index + 1).padStart(2, "0")}
-                    </div>
+                    </span>
 
                     <div className="min-w-0">
-                        <p className="font-bold text-slate-900">
+                        <p className="break-words font-semibold text-slate-900">
                             {item.categoryName || item.description || "Jewellery item"}
                         </p>
 
-                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
                             <span className="font-mono">
                                 {item.itemCode || item.productCode || "No item code"}
                             </span>
 
                             {item.metal && (
-                                <span className="rounded-md bg-sky-100 px-2 py-0.5 font-semibold text-sky-700">
+                                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
                                     {item.metal}
                                 </span>
                             )}
 
                             {item.carat && (
-                                <span className="rounded-md bg-amber-100 px-2 py-0.5 font-semibold text-amber-800">
+                                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
                                     {item.carat}
                                 </span>
                             )}
@@ -989,26 +1212,24 @@ function SoldItemCard({
                 </div>
 
                 <div className="sm:text-right">
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
-                        Item total
-                    </p>
-                    <p className="mt-0.5 text-lg font-extrabold text-slate-950">
+                    <p className="text-xs font-medium text-slate-500">Item total</p>
+                    <p className="mt-0.5 text-lg font-semibold text-slate-900">
                         {money(item.itemTotal)}
                     </p>
                 </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-px bg-slate-100 sm:grid-cols-3 lg:grid-cols-6">
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-4 border-t border-slate-100 p-4 sm:grid-cols-3 lg:grid-cols-6">
                 <ItemMetric icon={<Scale size={14} />} label="Net weight" value={`${numeric(item.netWeight)} g`} />
                 <ItemMetric icon={<Layers3 size={14} />} label="Wastage" value={`${numeric(item.wastagePercent, 2)}%`} />
                 <ItemMetric icon={<Coins size={14} />} label="Wastage weight" value={`${numeric(item.wastageGram)} g`} />
                 <ItemMetric icon={<Hammer size={14} />} label="Making" value={money(item.making)} />
                 <ItemMetric icon={<UserRound size={14} />} label="Worker" value={item.workerName || "—"} />
                 <ItemMetric icon={<Wallet size={14} />} label="Item advance" value={money(item.advance)} />
-            </div>
+            </dl>
 
             {hasSubDetails && (
-                <div className="space-y-3 p-4">
+                <div className="space-y-4 border-t border-slate-100 p-4">
                     {!!item.diamondDetails?.length && (
                         <ComponentDetails title="Diamond details" rows={item.diamondDetails} type="diamond" />
                     )}
@@ -1026,43 +1247,11 @@ function SoldItemCard({
 
 type DetailType = "diamond" | "stone" | "bead";
 
-const STYLES = {
-    diamond: {
-        border: "border-sky-200",
-        header: "border-sky-200 bg-sky-100/80",
-        icon: "text-sky-700",
-        title: "text-sky-950",
-        count: "text-sky-700 ring-sky-200",
-        tableHead: "bg-sky-50",
-        rowHover: "hover:bg-sky-50/70",
-    },
-    stone: {
-        border: "border-emerald-200",
-        header: "border-emerald-200 bg-emerald-100/80",
-        icon: "text-emerald-700",
-        title: "text-emerald-950",
-        count: "text-emerald-700 ring-emerald-200",
-        tableHead: "bg-emerald-50",
-        rowHover: "hover:bg-emerald-50/70",
-    },
-    bead: {
-        border: "border-amber-200",
-        header: "border-amber-200 bg-amber-100/80",
-        icon: "text-amber-700",
-        title: "text-amber-950",
-        count: "text-amber-700 ring-amber-200",
-        tableHead: "bg-amber-50",
-        rowHover: "hover:bg-amber-50/70",
-    },
-} as const;
-
 const FALLBACK_NAME: Record<DetailType, string> = {
     diamond: "Diamond",
     stone: "Stone",
     bead: "Bead",
 };
-
-const TH = "px-3 py-2.5 text-[10px] font-bold uppercase tracking-wide text-slate-500";
 
 function ComponentDetails({
     title,
@@ -1074,22 +1263,21 @@ function ComponentDetails({
     type: DetailType;
 }) {
     const isDiamond = type === "diamond";
-    const s = STYLES[type];
 
     return (
-        <section className={`min-w-0 overflow-hidden rounded-xl border bg-white shadow-sm ${s.border}`}>
-            <div className={`flex items-center gap-2 border-b px-3 py-2.5 ${s.header}`}>
-                <Gem size={14} className={s.icon} />
-                <h4 className={`text-xs font-bold uppercase tracking-wide ${s.title}`}>{title}</h4>
-                <span className={`ml-auto rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold ring-1 ${s.count}`}>
+        <section className="min-w-0">
+            <h4 className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-600">
+                {title}
+                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
                     {rows.length}
                 </span>
-            </div>
+            </h4>
 
-            <div className="overflow-x-auto">
-                <table className="w-full min-w-[650px] border-collapse text-left">
+            {/* Tablet / desktop: table */}
+            <div className="hidden overflow-x-auto rounded-lg border border-slate-200 sm:block">
+                <table className="w-full min-w-[560px] border-collapse text-left">
                     <thead>
-                        <tr className={`border-b border-slate-200 ${s.tableHead}`}>
+                        <tr className="border-b border-slate-200 bg-slate-50">
                             <th className={TH}>Name</th>
                             <th className={`${TH} text-right`}>Weight</th>
                             <th className={`${TH} text-center`}>Qty</th>
@@ -1109,28 +1297,28 @@ function ComponentDetails({
                         {rows.map((row, index) => (
                             <tr
                                 key={row.id || index}
-                                className={`border-b border-slate-100 last:border-b-0 ${s.rowHover}`}
+                                className="border-b border-slate-100 last:border-b-0 hover:bg-slate-50/60"
                             >
-                                <td className="px-3 py-3 text-xs font-semibold text-slate-800">
+                                <td className="px-4 py-3 text-sm font-medium text-slate-900">
                                     {row.name || FALLBACK_NAME[type]}
                                 </td>
-                                <td className="whitespace-nowrap px-3 py-3 text-right text-xs font-medium text-slate-600">
+                                <td className="whitespace-nowrap px-4 py-3 text-right text-sm text-slate-600">
                                     {numeric(row.weight)} g
                                 </td>
-                                <td className="px-3 py-3 text-center text-xs text-slate-600">
+                                <td className="px-4 py-3 text-center text-sm text-slate-600">
                                     {row.quantity ?? "—"}
                                 </td>
                                 {isDiamond && (
                                     <>
-                                        <td className="whitespace-nowrap px-3 py-3 text-right text-xs text-slate-600">
+                                        <td className="whitespace-nowrap px-4 py-3 text-right text-sm text-slate-600">
                                             {money(row.rate)}
                                         </td>
-                                        <td className="px-3 py-3 text-center text-xs text-slate-600">{row.color || "—"}</td>
-                                        <td className="px-3 py-3 text-center text-xs text-slate-600">{row.clarity || "—"}</td>
-                                        <td className="px-3 py-3 text-center text-xs text-slate-600">{row.cut || "—"}</td>
+                                        <td className="px-4 py-3 text-center text-sm text-slate-600">{row.color || "—"}</td>
+                                        <td className="px-4 py-3 text-center text-sm text-slate-600">{row.clarity || "—"}</td>
+                                        <td className="px-4 py-3 text-center text-sm text-slate-600">{row.cut || "—"}</td>
                                     </>
                                 )}
-                                <td className="whitespace-nowrap px-3 py-3 text-right text-xs font-bold text-slate-800">
+                                <td className="whitespace-nowrap px-4 py-3 text-right text-sm font-semibold text-slate-900">
                                     {money(row.price)}
                                 </td>
                             </tr>
@@ -1138,6 +1326,31 @@ function ComponentDetails({
                     </tbody>
                 </table>
             </div>
+
+            {/* Mobile: stacked rows, no horizontal scrolling */}
+            <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200 sm:hidden">
+                {rows.map((row, index) => (
+                    <li key={row.id || index} className="space-y-1.5 p-3">
+                        <div className="flex items-start justify-between gap-3">
+                            <p className="min-w-0 break-words text-sm font-medium text-slate-900">
+                                {row.name || FALLBACK_NAME[type]}
+                            </p>
+                            <p className="shrink-0 text-sm font-semibold text-slate-900">
+                                {money(row.price)}
+                            </p>
+                        </div>
+                        <p className="text-xs text-slate-500">
+                            Weight {numeric(row.weight)} g · Qty {row.quantity ?? "—"}
+                        </p>
+                        {isDiamond && (
+                            <p className="text-xs text-slate-500">
+                                Rate {money(row.rate)} · Color {row.color || "—"} · Clarity{" "}
+                                {row.clarity || "—"} · Cut {row.cut || "—"}
+                            </p>
+                        )}
+                    </li>
+                ))}
+            </ul>
         </section>
     );
 }
@@ -1152,14 +1365,12 @@ function ItemMetric({
     value: string;
 }) {
     return (
-        <div className="bg-gradient-to-br from-slate-50 to-indigo-50/60 px-3 py-3">
-            <div className="flex items-center gap-1.5 text-slate-400">
+        <div className="min-w-0">
+            <dt className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
                 {icon}
-                <span className="text-[10px] font-semibold uppercase tracking-wide">
-                    {label}
-                </span>
-            </div>
-            <p className="mt-1.5 break-words text-sm font-semibold text-slate-700">{value}</p>
+                {label}
+            </dt>
+            <dd className="mt-1 break-words text-sm font-semibold text-slate-900">{value}</dd>
         </div>
     );
 }
@@ -1172,9 +1383,9 @@ function BillValue({
     value: string;
 }) {
     return (
-        <div className="rounded-xl border border-slate-200 bg-white px-3 py-3">
-            <p className="text-[11px] font-medium text-slate-400">{label}</p>
-            <p className="mt-1 break-words text-sm font-bold text-slate-800">{value}</p>
+        <div className="px-4 py-3">
+            <dt className="text-xs font-medium text-slate-500">{label}</dt>
+            <dd className="mt-1 break-words text-sm font-semibold text-slate-900">{value}</dd>
         </div>
     );
 }
@@ -1204,7 +1415,7 @@ function Modal({
 
     return (
         <div
-            className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+            className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 sm:items-center sm:p-4"
             onMouseDown={(e) => {
                 if (e.target === e.currentTarget && !busy) onClose();
             }}
@@ -1213,7 +1424,7 @@ function Modal({
                 role="dialog"
                 aria-modal="true"
                 aria-label={title}
-                className="max-h-[92vh] w-full overflow-y-auto rounded-t-2xl bg-white shadow-2xl sm:max-w-lg sm:rounded-2xl"
+                className="max-h-[92vh] w-full overflow-y-auto rounded-t-2xl border border-slate-200 bg-white shadow-2xl shadow-slate-950/20 sm:max-w-lg sm:rounded-2xl"
             >
                 {children}
             </div>
@@ -1247,31 +1458,34 @@ function ConfirmDeleteDialog({
     return (
         <Modal title="Delete bill" onClose={onCancel} busy={busy}>
             <div className="p-5 sm:p-6">
-                <div className="flex h-12 w-12 items-center justify-center rounded-full bg-red-50 text-red-600">
+                <div className="flex h-12 w-12 items-center justify-center rounded-full bg-red-50 text-red-700">
                     <Trash2 size={22} />
                 </div>
 
-                <h2 className="mt-4 text-lg font-bold text-slate-950">Delete this bill?</h2>
-                <p className="mt-1.5 text-sm text-slate-500">
-                    Bill <span className="font-semibold text-slate-800">{sale.billSerialNumber}</span> for{" "}
-                    <span className="font-semibold text-slate-800">
+                <h2 className="mt-4 text-lg font-semibold text-slate-900">Delete this bill?</h2>
+                <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+                    Bill <span className="font-semibold text-slate-900">{sale.billSerialNumber}</span> for{" "}
+                    <span className="font-semibold text-slate-900">
                         {sale.customer?.name || "Unknown customer"}
                     </span>{" "}
                     and its {sale.items?.length || 0} item(s) will be permanently removed. This cannot be undone.
                 </p>
 
                 {error && (
-                    <p className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-600">
+                    <p
+                        role="alert"
+                        className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700"
+                    >
                         {error}
                     </p>
                 )}
 
-                <div className="mt-6 flex justify-end gap-2">
+                <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                     <button
                         type="button"
                         onClick={onCancel}
                         disabled={busy}
-                        className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+                        className={`${BTN_SECONDARY} ${BTN_SIZE_LG}`}
                     >
                         Cancel
                     </button>
@@ -1280,9 +1494,9 @@ function ConfirmDeleteDialog({
                         type="button"
                         onClick={handleConfirm}
                         disabled={busy}
-                        className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+                        className={`${BTN_DANGER} ${BTN_SIZE_LG}`}
                     >
-                        {busy && <Loader2 size={15} className="animate-spin" />}
+                        {busy && <Loader2 size={16} className="animate-spin" />}
                         Delete bill
                     </button>
                 </div>
@@ -1302,16 +1516,13 @@ function Field({
 }) {
     return (
         <label className="block">
-            <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+            <span className="mb-1 block text-xs font-semibold text-slate-600">
                 {label}
             </span>
             {children}
         </label>
     );
 }
-
-const inputCls =
-    "h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none transition focus:border-slate-400 focus:ring-4 focus:ring-slate-100";
 
 function EditBillModal({
     sale,
@@ -1376,78 +1587,88 @@ function EditBillModal({
     return (
         <Modal title="Edit bill" onClose={onCancel} busy={busy}>
             <form onSubmit={submit}>
-                <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:px-6">
+                <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4 sm:px-6">
                     <div>
-                        <h2 className="text-lg font-bold text-slate-950">Edit bill</h2>
-                        <p className="text-xs text-slate-500">{sale.billSerialNumber}</p>
+                        <h2 className="text-lg font-semibold text-slate-900">Edit bill</h2>
+                        <p className="text-sm text-slate-500">{sale.billSerialNumber}</p>
                     </div>
                     <button
                         type="button"
                         onClick={onCancel}
                         disabled={busy}
                         aria-label="Close"
-                        className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 disabled:opacity-40"
+                        title="Close"
+                        className={`rounded-lg p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-40 ${FOCUS}`}
                     >
                         <X size={18} />
                     </button>
                 </div>
 
-                <div className="space-y-4 px-5 py-5 sm:px-6">
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <Field label="Customer name">
-                            <input className={inputCls} value={form.customerName} onChange={set("customerName")} />
-                        </Field>
-                        <Field label="Phone">
-                            <input className={inputCls} value={form.customerPhone} onChange={set("customerPhone")} inputMode="tel" />
-                        </Field>
-                    </div>
+                <div className="space-y-5 px-5 py-5 sm:px-6">
+                    <fieldset>
+                        <legend className="mb-2 text-sm font-semibold text-slate-900">Customer</legend>
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            <Field label="Customer name">
+                                <input className={INPUT_CLS} value={form.customerName} onChange={set("customerName")} />
+                            </Field>
+                            <Field label="Phone">
+                                <input className={INPUT_CLS} value={form.customerPhone} onChange={set("customerPhone")} inputMode="tel" />
+                            </Field>
+                        </div>
+                    </fieldset>
 
-                    <div className="grid grid-cols-2 gap-3">
-                        <Field label="Discount (Rs.)">
-                            <input className={inputCls} type="number" min="0" step="0.01" value={form.discount} onChange={set("discount")} />
-                        </Field>
-                        <Field label="Extra discount (Rs.)">
-                            <input className={inputCls} type="number" min="0" step="0.01" value={form.extraDiscount} onChange={set("extraDiscount")} />
-                        </Field>
-                        <Field label="Exchange value (Rs.)">
-                            <input className={inputCls} type="number" min="0" step="0.01" value={form.exchangeValue} onChange={set("exchangeValue")} />
-                        </Field>
-                        <Field label="Advance paid (Rs.)">
-                            <input className={inputCls} type="number" min="0" step="0.01" value={form.advancePaid} onChange={set("advancePaid")} />
-                        </Field>
-                    </div>
+                    <fieldset>
+                        <legend className="mb-2 text-sm font-semibold text-slate-900">Payment</legend>
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            <Field label="Discount (Rs.)">
+                                <input className={INPUT_CLS} type="number" min="0" step="0.01" inputMode="decimal" value={form.discount} onChange={set("discount")} />
+                            </Field>
+                            <Field label="Extra discount (Rs.)">
+                                <input className={INPUT_CLS} type="number" min="0" step="0.01" inputMode="decimal" value={form.extraDiscount} onChange={set("extraDiscount")} />
+                            </Field>
+                            <Field label="Exchange value (Rs.)">
+                                <input className={INPUT_CLS} type="number" min="0" step="0.01" inputMode="decimal" value={form.exchangeValue} onChange={set("exchangeValue")} />
+                            </Field>
+                            <Field label="Advance paid (Rs.)">
+                                <input className={INPUT_CLS} type="number" min="0" step="0.01" inputMode="decimal" value={form.advancePaid} onChange={set("advancePaid")} />
+                            </Field>
+                        </div>
+                    </fieldset>
 
-                    <div className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-3 text-sm">
-                        <span className="text-slate-500">
+                    <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm">
+                        <span className="font-medium text-slate-600">
                             {estimatedRemaining < 0 ? "Overpaid (new)" : "Remaining (new)"}
                         </span>
-                        <span className={`font-extrabold ${estimatedRemaining > 0 ? "text-red-600" : "text-green-600"}`}>
+                        <span className={`font-semibold ${estimatedRemaining > 0 ? "text-red-700" : "text-emerald-700"}`}>
                             {money(Math.abs(estimatedRemaining))}
                         </span>
                     </div>
 
                     {error && (
-                        <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-600">
+                        <p
+                            role="alert"
+                            className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700"
+                        >
                             {error}
                         </p>
                     )}
                 </div>
 
-                <div className="flex justify-end gap-2 border-t border-slate-100 px-5 py-4 sm:px-6">
+                <div className="flex flex-col-reverse gap-2 border-t border-slate-200 px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
                     <button
                         type="button"
                         onClick={onCancel}
                         disabled={busy}
-                        className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+                        className={`${BTN_SECONDARY} ${BTN_SIZE_LG}`}
                     >
                         Cancel
                     </button>
                     <button
                         type="submit"
                         disabled={busy}
-                        className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-700 disabled:opacity-60"
+                        className={`${BTN_PRIMARY} ${BTN_SIZE_LG}`}
                     >
-                        {busy && <Loader2 size={15} className="animate-spin" />}
+                        {busy && <Loader2 size={16} className="animate-spin" />}
                         Save changes
                     </button>
                 </div>
