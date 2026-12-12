@@ -3,13 +3,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 
-// Always evaluate per request; freshness is handled through ETag below.
 export const dynamic = "force-dynamic";
 
-// "no-cache" = the client may keep a copy but must revalidate it every time.
 const CACHE_HEADERS = { "Cache-Control": "private, no-cache" };
 
-/** True when the client's If-None-Match header matches our current ETag. */
 function isNotModified(ifNoneMatch: string | null, etag: string) {
     if (!ifNoneMatch) return false;
     if (ifNoneMatch.trim() === "*") return true;

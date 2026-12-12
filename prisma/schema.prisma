@@ -55,6 +55,7 @@ model BillItem {
   description      String?
   metal            String?
   carat            String?
+  status           String?       @default("sold")
   purity           Float?
   netWeight        Decimal?       @map("net_weight") @db.Decimal(10, 3)
   wastagePercent   Decimal?       @map("wastage_percent") @db.Decimal(5, 2)

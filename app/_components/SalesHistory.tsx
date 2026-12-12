@@ -11,7 +11,7 @@ import type { CartItem, ClientProfile } from "../utils/types";
 import {
     Search, ChevronDown, ChevronUp, CalendarDays, Gem, RefreshCw, Loader2, X,
     Package, Phone, Wallet, ReceiptText, UserRound, Scale, Coins, Hammer,
-    Layers3, Pencil, Printer, Trash2, MoreVertical,
+    Layers3, Pencil, Printer, Trash2, MoreVertical, RotateCcw,
 } from "lucide-react";
 
 
@@ -31,6 +31,7 @@ interface Detail {
 
 interface SoldItem {
     id: string;
+    status?: string | null; // "sold" (default) or "returned"
     productCode?: string | null;
     itemCode?: string | null;
     categoryName?: string | null;
@@ -87,13 +88,49 @@ interface ApiResult {
     message?: string;
 }
 
+/** One diamond / stone / bead row as sent to the server. */
+interface UpdateDetailPayload {
+    id?: string;
+    name: string;
+    weight: number | null;
+    quantity: number | null;
+    price: number | null;
+    rate: number | null;
+    color: string;
+    clarity: string;
+    cut: string;
+}
+
+/** One bill item as sent to the server. */
+interface UpdateItemPayload {
+    id: string;
+    categoryName: string;
+    description: string;
+    metal: string;
+    carat: string;
+    workerName: string;
+    netWeight: number;
+    wastagePercent: number;
+    wastageGram: number;
+    making: number;
+    stonesTotal: number;
+    itemTotal: number;
+    advance: number;
+    diamondDetails: UpdateDetailPayload[];
+    stoneDetails: UpdateDetailPayload[];
+    beadDetails: UpdateDetailPayload | null;
+}
+
 interface UpdateSalePayload {
     customerName: string;
     customerPhone: string;
+    sellerName: string;
+    orderNumber: string;
     discount: number;
     extraDiscount: number;
     exchangeValue: number;
     advancePaid: number;
+    items: UpdateItemPayload[];
 }
 
 /* ------------------------------------------------------------------ */
@@ -112,6 +149,12 @@ const numeric = (value: MoneyValue, digits = 3) =>
         : Number(value).toLocaleString("en-PK", {
             maximumFractionDigits: digits,
         });
+
+const isReturned = (item: { status?: string | null }) =>
+    String(item.status ?? "").toLowerCase() === "returned";
+
+/** Items that still count on the bill (everything not returned). */
+const soldItems = (sale: Sale) => (sale.items || []).filter((item) => !isReturned(item));
 
 const dateText = (value: string) =>
     new Date(value).toLocaleString("en-PK", {
@@ -155,6 +198,18 @@ const deleteSale = (bill: string) =>
 const updateSale = (bill: string, payload: UpdateSalePayload) =>
     request(billUrl(bill), { method: "PUT", body: JSON.stringify(payload) });
 
+const itemUrl = (bill: string, itemId: string) =>
+    `${billUrl(bill)}/items/${encodeURIComponent(itemId)}`;
+
+const returnItem = (bill: string, itemId: string) =>
+    request(itemUrl(bill, itemId), {
+        method: "PATCH",
+        body: JSON.stringify({ status: "returned" }),
+    });
+
+const deleteItem = (bill: string, itemId: string) =>
+    request(itemUrl(bill, itemId), { method: "DELETE" });
+
 /* ------------------------------------------------------------------ */
 /* PRINT INVOICE: adapt a saved sale to the existing PrintInvoice UI   */
 /* ------------------------------------------------------------------ */
@@ -174,7 +229,7 @@ function saleToPrintData(sale: Sale): {
     billSerialNumber: string;
     orderNumber: string;
 } {
-    const cart: CartItem[] = (sale.items || []).map((item) => ({
+    const cart: CartItem[] = soldItems(sale).map((item) => ({
         id: item.id,
         itemCode: item.itemCode || item.productCode || item.id,
         productCode: item.productCode || undefined,
@@ -484,7 +539,7 @@ const BTN_SIZE = "h-10 px-4";
 const BTN_SIZE_LG = "h-11 px-4";
 
 const INPUT_CLS =
-    "h-11 w-full rounded-xl border border-slate-200 bg-white/90 px-3 text-sm text-slate-900 shadow-sm outline-none transition placeholder:text-slate-400 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10";
+    "h-11 w-full rounded-xl border border-slate-200 bg-white/90 px-3 text-sm text-slate-900 shadow-sm outline-none transition placeholder:text-slate-400 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 read-only:bg-slate-50 read-only:text-slate-500";
 
 const TH =
     "px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500";
@@ -511,6 +566,11 @@ export default function SalesHistory() {
     const [editing, setEditing] = useState<Sale | null>(null);
     const [deleting, setDeleting] = useState<Sale | null>(null);
     const [printingSale, setPrintingSale] = useState<Sale | null>(null);
+    const [itemAction, setItemAction] = useState<{
+        type: "return" | "delete";
+        sale: Sale;
+        item: SoldItem;
+    } | null>(null);
 
     // PrintInvoice is rendered first; then the browser print dialog is opened.
     useEffect(() => {
@@ -526,7 +586,20 @@ export default function SalesHistory() {
         };
     }, [printingSale]);
 
-    const openPrint = useCallback((sale: Sale) => setPrintingSale(sale), []);
+    const openPrint = useCallback((sale: Sale) => {
+        // Nothing to print when every item on the bill was returned.
+        if ((sale.items?.length || 0) > 0 && soldItems(sale).length === 0) return;
+        setPrintingSale(sale);
+    }, []);
+
+    const openReturnItem = useCallback(
+        (sale: Sale, item: SoldItem) => setItemAction({ type: "return", sale, item }),
+        []
+    );
+    const openDeleteItem = useCallback(
+        (sale: Sale, item: SoldItem) => setItemAction({ type: "delete", sale, item }),
+        []
+    );
 
     const openEdit = useCallback((sale: Sale) => setEditing(sale), []);
     const openDelete = useCallback((sale: Sale) => setDeleting(sale), []);
@@ -550,6 +623,18 @@ export default function SalesHistory() {
         // (If bills vanish elsewhere, the hook also clamps to the last page.)
         if (sales.length === 1 && page > 1) setPage(page - 1);
         else reload();
+    };
+
+    const handleItemAction = async () => {
+        if (!itemAction) return;
+        const { type, sale, item } = itemAction;
+
+        if (type === "return") await returnItem(sale.billSerialNumber, item.id);
+        else await deleteItem(sale.billSerialNumber, item.id);
+
+        clearSalesHistoryCache(); // totals changed: never show a stale copy
+        setItemAction(null);
+        reload();
     };
 
     // Collapse any open invoice and return to the top when changing page.
@@ -614,6 +699,7 @@ export default function SalesHistory() {
                                         <tr className="border-b border-slate-200 bg-slate-50/70">
                                             <th className={TH}>Invoice</th>
                                             <th className={TH}>Customer</th>
+                                            <th className={TH}>Seller</th>
                                             <th className={`${TH} text-center`}>Items</th>
                                             <th className={`${TH} text-right`}>Advance paid</th>
                                             <th className={`${TH} text-right`}>Remaining</th>
@@ -630,6 +716,8 @@ export default function SalesHistory() {
                                                 onEdit={openEdit}
                                                 onDelete={openDelete}
                                                 onPrint={openPrint}
+                                                onReturnItem={openReturnItem}
+                                                onDeleteItem={openDeleteItem}
                                             />
                                         ))}
                                     </tbody>
@@ -647,6 +735,8 @@ export default function SalesHistory() {
                                         onEdit={openEdit}
                                         onDelete={openDelete}
                                         onPrint={openPrint}
+                                        onReturnItem={openReturnItem}
+                                        onDeleteItem={openDeleteItem}
                                     />
                                 ))}
                             </div>
@@ -666,6 +756,7 @@ export default function SalesHistory() {
 
             {editing && (
                 <EditBillModal
+                    key={editing.billSerialNumber}
                     sale={editing}
                     onCancel={() => setEditing(null)}
                     onSave={handleSave}
@@ -677,6 +768,22 @@ export default function SalesHistory() {
                     sale={deleting}
                     onCancel={() => setDeleting(null)}
                     onConfirm={handleDelete}
+                />
+            )}
+
+            {itemAction && (
+                <ConfirmActionDialog
+                    title={itemAction.type === "return" ? "Return this item?" : "Delete this item?"}
+                    icon={itemAction.type === "return" ? <RotateCcw size={22} /> : <Trash2 size={22} />}
+                    confirmLabel={itemAction.type === "return" ? "Return item" : "Delete item"}
+                    danger={itemAction.type === "delete"}
+                    message={
+                        itemAction.type === "return"
+                            ? `${itemAction.item.categoryName || itemAction.item.description || "This item"} (${itemAction.item.itemCode || itemAction.item.productCode || "no code"}) will be marked as returned and taken off bill ${itemAction.sale.billSerialNumber}. ${money(itemAction.item.itemTotal)} will be deducted from the bill's remaining balance, and the item will not appear on printed invoices.`
+                            : `${itemAction.item.categoryName || itemAction.item.description || "This item"} (${itemAction.item.itemCode || itemAction.item.productCode || "no code"}) will be permanently deleted from bill ${itemAction.sale.billSerialNumber}. This cannot be undone.`
+                    }
+                    onCancel={() => setItemAction(null)}
+                    onConfirm={handleItemAction}
                 />
             )}
 
@@ -1096,6 +1203,7 @@ function RowActions({
     large?: boolean;
 }) {
     const size = large ? BTN_SIZE_LG : BTN_SIZE;
+    const allReturned = (sale.items?.length || 0) > 0 && soldItems(sale).length === 0;
 
     return (
         <div className={`flex items-center gap-2 ${large ? "w-full" : "justify-end"}`}>
@@ -1113,7 +1221,8 @@ function RowActions({
             <button
                 type="button"
                 onClick={() => onPrint(sale)}
-                title="Print this invoice"
+                disabled={allReturned}
+                title={allReturned ? "All items on this bill were returned" : "Print this invoice"}
                 className={`${BTN_PRIMARY} ${size} ${large ? "flex-1" : ""}`}
             >
                 <Printer size={16} />
@@ -1132,13 +1241,16 @@ interface InvoiceItemProps {
     onEdit: (sale: Sale) => void;
     onDelete: (sale: Sale) => void;
     onPrint: (sale: Sale) => void;
+    onReturnItem: (sale: Sale, item: SoldItem) => void;
+    onDeleteItem: (sale: Sale, item: SoldItem) => void;
 }
 
 /* Desktop table row (+ expandable detail row) */
-function InvoiceRow({ sale, isOpen, onToggle, onEdit, onDelete, onPrint }: InvoiceItemProps) {
+function InvoiceRow({ sale, isOpen, onToggle, onEdit, onDelete, onPrint, onReturnItem, onDeleteItem }: InvoiceItemProps) {
     const remaining = Number(sale.finalTotal || 0);
     const hasOutstanding = remaining > 0; // positive = customer still owes money
     const itemCount = sale.items?.length || 0;
+    const returnedCount = (sale.items || []).filter(isReturned).length;
 
     return (
         <>
@@ -1163,8 +1275,19 @@ function InvoiceRow({ sale, isOpen, onToggle, onEdit, onDelete, onPrint }: Invoi
                     </p>
                 </td>
 
+                <td className="px-4 py-4 align-middle">
+                    <p className="max-w-[160px] truncate text-sm text-slate-700">
+                        {sale.sellerName || "—"}
+                    </p>
+                </td>
+
                 <td className="px-4 py-4 text-center align-middle text-sm text-slate-700">
                     {itemCount}
+                    {returnedCount > 0 && (
+                        <span className="block text-xs font-medium text-red-600">
+                            {returnedCount} returned
+                        </span>
+                    )}
                 </td>
 
                 <td className="whitespace-nowrap px-4 py-4 text-right align-middle text-sm font-medium text-slate-900">
@@ -1191,8 +1314,8 @@ function InvoiceRow({ sale, isOpen, onToggle, onEdit, onDelete, onPrint }: Invoi
 
             {isOpen && (
                 <tr className="border-b border-slate-200 bg-slate-50">
-                    <td colSpan={6} className="p-5">
-                        <InvoiceDetails sale={sale} />
+                    <td colSpan={7} className="p-5">
+                        <InvoiceDetails sale={sale} onReturnItem={onReturnItem} onDeleteItem={onDeleteItem} />
                     </td>
                 </tr>
             )}
@@ -1204,10 +1327,11 @@ function InvoiceRow({ sale, isOpen, onToggle, onEdit, onDelete, onPrint }: Invoi
 const MemoInvoiceRow = memo(InvoiceRow);
 
 /* Tablet / mobile card */
-function InvoiceCard({ sale, isOpen, onToggle, onEdit, onDelete, onPrint }: InvoiceItemProps) {
+function InvoiceCard({ sale, isOpen, onToggle, onEdit, onDelete, onPrint, onReturnItem, onDeleteItem }: InvoiceItemProps) {
     const remaining = Number(sale.finalTotal || 0);
     const hasOutstanding = remaining > 0;
     const itemCount = sale.items?.length || 0;
+    const returnedCount = (sale.items || []).filter(isReturned).length;
 
     return (
         <article
@@ -1257,6 +1381,9 @@ function InvoiceCard({ sale, isOpen, onToggle, onEdit, onDelete, onPrint }: Invo
                 <p className="text-xs text-slate-500">
                     {itemCount} {itemCount === 1 ? "item" : "items"}
                     {sale.sellerName ? ` · Seller: ${sale.sellerName}` : ""}
+                    {returnedCount > 0 && (
+                        <span className="font-medium text-red-600"> · {returnedCount} returned</span>
+                    )}
                 </p>
 
                 <RowActions
@@ -1272,7 +1399,7 @@ function InvoiceCard({ sale, isOpen, onToggle, onEdit, onDelete, onPrint }: Invo
 
             {isOpen && (
                 <div className="border-t border-slate-200 bg-slate-50 p-4">
-                    <InvoiceDetails sale={sale} />
+                    <InvoiceDetails sale={sale} onReturnItem={onReturnItem} onDeleteItem={onDeleteItem} />
                 </div>
             )}
         </article>
@@ -1286,7 +1413,15 @@ const MemoInvoiceCard = memo(InvoiceCard);
 /* COMPONENTS: invoice details                                        */
 /* ------------------------------------------------------------------ */
 
-function InvoiceDetails({ sale }: { sale: Sale }) {
+function InvoiceDetails({
+    sale,
+    onReturnItem,
+    onDeleteItem,
+}: {
+    sale: Sale;
+    onReturnItem: (sale: Sale, item: SoldItem) => void;
+    onDeleteItem: (sale: Sale, item: SoldItem) => void;
+}) {
     const itemCount = sale.items?.length || 0;
 
     return (
@@ -1321,7 +1456,13 @@ function InvoiceDetails({ sale }: { sale: Sale }) {
                 {itemCount ? (
                     <div className="space-y-3">
                         {sale.items.map((item, index) => (
-                            <SoldItemCard key={item.id} item={item} index={index} />
+                            <SoldItemCard
+                                key={item.id}
+                                item={item}
+                                index={index}
+                                onReturn={(it) => onReturnItem(sale, it)}
+                                onDelete={(it) => onDeleteItem(sale, it)}
+                            />
                         ))}
                     </div>
                 ) : (
@@ -1337,27 +1478,45 @@ function InvoiceDetails({ sale }: { sale: Sale }) {
 function SoldItemCard({
     item,
     index,
+    onReturn,
+    onDelete,
 }: {
     item: SoldItem;
     index: number;
+    onReturn: (item: SoldItem) => void;
+    onDelete: (item: SoldItem) => void;
 }) {
+    const returned = isReturned(item);
+    const divider = returned ? "border-red-100" : "border-slate-100";
+
     const hasSubDetails =
         (item.diamondDetails?.length || 0) > 0 ||
         (item.stoneDetails?.length || 0) > 0 ||
         Boolean(item.beadDetails);
 
     return (
-        <div className="rounded-lg border border-slate-200 bg-white">
+        <div
+            className={`rounded-lg border ${returned ? "border-red-200 bg-red-50" : "border-slate-200 bg-white"}`}
+        >
             <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between">
                 <div className="flex min-w-0 items-start gap-3">
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-xs font-semibold text-slate-600">
+                    <span
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs font-semibold ${returned ? "bg-red-100 text-red-700" : "bg-slate-100 text-slate-600"}`}
+                    >
                         {String(index + 1).padStart(2, "0")}
                     </span>
 
                     <div className="min-w-0">
-                        <p className="break-words font-semibold text-slate-900">
-                            {item.categoryName || item.description || "Jewellery item"}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <p className={`break-words font-semibold ${returned ? "text-red-800" : "text-slate-900"}`}>
+                                {item.categoryName || item.description || "Jewellery item"}
+                            </p>
+                            {returned && (
+                                <span className="inline-flex items-center rounded-full border border-red-200 bg-white px-2 py-0.5 text-xs font-semibold text-red-700">
+                                    Returned
+                                </span>
+                            )}
+                        </div>
 
                         <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
                             <span className="font-mono">
@@ -1379,15 +1538,39 @@ function SoldItemCard({
                     </div>
                 </div>
 
-                <div className="sm:text-right">
-                    <p className="text-xs font-medium text-slate-500">Item total</p>
-                    <p className="mt-0.5 text-lg font-semibold text-slate-900">
-                        {money(item.itemTotal)}
-                    </p>
+                <div className="flex flex-col gap-2 sm:items-end">
+                    <div className="sm:text-right">
+                        <p className="text-xs font-medium text-slate-500">Item total</p>
+                        <p
+                            className={`mt-0.5 text-lg font-semibold ${returned ? "text-red-700 line-through" : "text-slate-900"}`}
+                        >
+                            {money(item.itemTotal)}
+                        </p>
+                    </div>
+
+                    {returned ? (
+                        <button
+                            type="button"
+                            onClick={() => onDelete(item)}
+                            className={`${BTN_DANGER} h-9 px-3`}
+                        >
+                            <Trash2 size={15} />
+                            Delete item
+                        </button>
+                    ) : (
+                        <button
+                            type="button"
+                            onClick={() => onReturn(item)}
+                            className={`${BTN_SECONDARY} h-9 px-3`}
+                        >
+                            <RotateCcw size={15} />
+                            Return item
+                        </button>
+                    )}
                 </div>
             </div>
 
-            <dl className="grid grid-cols-2 gap-x-4 gap-y-4 border-t border-slate-100 p-4 sm:grid-cols-3 lg:grid-cols-6">
+            <dl className={`grid grid-cols-2 gap-x-4 gap-y-4 border-t ${divider} p-4 sm:grid-cols-3 lg:grid-cols-6`}>
                 <ItemMetric icon={<Scale size={14} />} label="Net weight" value={`${numeric(item.netWeight)} g`} />
                 <ItemMetric icon={<Layers3 size={14} />} label="Wastage" value={`${numeric(item.wastagePercent, 2)}%`} />
                 <ItemMetric icon={<Coins size={14} />} label="Wastage weight" value={`${numeric(item.wastageGram)} g`} />
@@ -1397,7 +1580,7 @@ function SoldItemCard({
             </dl>
 
             {hasSubDetails && (
-                <div className="space-y-4 border-t border-slate-100 p-4">
+                <div className={`space-y-4 border-t ${divider} p-4`}>
                     {!!item.diamondDetails?.length && (
                         <ComponentDetails title="Diamond details" rows={item.diamondDetails} type="diamond" />
                     )}
@@ -1566,11 +1749,14 @@ function Modal({
     title,
     onClose,
     busy,
+    wide,
     children,
 }: {
     title: string;
     onClose: () => void;
     busy?: boolean;
+    /** Wide dialogs keep their header/footer fixed and scroll only the body. */
+    wide?: boolean;
     children: React.ReactNode;
 }) {
     useEffect(() => {
@@ -1592,7 +1778,10 @@ function Modal({
                 role="dialog"
                 aria-modal="true"
                 aria-label={title}
-                className="max-h-[92vh] w-full overflow-y-auto rounded-t-2xl border border-slate-200 bg-white shadow-2xl shadow-slate-950/20 sm:max-w-lg sm:rounded-2xl"
+                className={`max-h-[92vh] w-full rounded-t-2xl border border-slate-200 bg-white shadow-2xl shadow-slate-950/20 sm:rounded-2xl ${wide
+                    ? "flex flex-col overflow-hidden sm:max-w-4xl"
+                    : "overflow-y-auto sm:max-w-lg"
+                    }`}
             >
                 {children}
             </div>
@@ -1673,7 +1862,253 @@ function ConfirmDeleteDialog({
     );
 }
 
+function ConfirmActionDialog({
+    title,
+    message,
+    confirmLabel,
+    icon,
+    danger,
+    onCancel,
+    onConfirm,
+}: {
+    title: string;
+    message: string;
+    confirmLabel: string;
+    icon: React.ReactNode;
+    danger?: boolean;
+    onCancel: () => void;
+    onConfirm: () => Promise<void>;
+}) {
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState("");
+
+    const handleConfirm = async () => {
+        setBusy(true);
+        setError("");
+        try {
+            await onConfirm();
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
+            setBusy(false);
+        }
+    };
+
+    return (
+        <Modal title={title} onClose={onCancel} busy={busy}>
+            <div className="p-5 sm:p-6">
+                <div className="flex h-12 w-12 items-center justify-center rounded-full bg-red-50 text-red-700">
+                    {icon}
+                </div>
+
+                <h2 className="mt-4 text-lg font-semibold text-slate-900">{title}</h2>
+                <p className="mt-1.5 text-sm leading-relaxed text-slate-600">{message}</p>
+
+                {error && (
+                    <p
+                        role="alert"
+                        className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700"
+                    >
+                        {error}
+                    </p>
+                )}
+
+                <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                    <button
+                        type="button"
+                        onClick={onCancel}
+                        disabled={busy}
+                        className={`${BTN_SECONDARY} ${BTN_SIZE_LG}`}
+                    >
+                        Cancel
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={handleConfirm}
+                        disabled={busy}
+                        className={`${danger ? BTN_DANGER : BTN_PRIMARY} ${BTN_SIZE_LG}`}
+                    >
+                        {busy && <Loader2 size={16} className="animate-spin" />}
+                        {confirmLabel}
+                    </button>
+                </div>
+            </div>
+        </Modal>
+    );
+}
+
+/* ------------------------------------------------------------------ */
+/* EDIT BILL: form model, conversion helpers, validation               */
+/* ------------------------------------------------------------------ */
+
 const num = (v: string | number | null | undefined) => Number(v || 0);
+
+/** Every field is kept as a string while typing; converted on submit. */
+interface DetailForm {
+    id?: string;
+    name: string;
+    weight: string;
+    quantity: string;
+    price: string;
+    rate: string;
+    color: string;
+    clarity: string;
+    cut: string;
+}
+
+interface ItemForm {
+    id: string;
+    code: string; // read-only: identifies the stock item
+    categoryName: string;
+    description: string;
+    metal: string;
+    carat: string;
+    workerName: string;
+    netWeight: string;
+    wastagePercent: string;
+    wastageGram: string;
+    making: string;
+    stonesTotal: string;
+    itemTotal: string;
+    advance: string;
+    diamondDetails: DetailForm[];
+    stoneDetails: DetailForm[];
+    beadDetails: DetailForm | null;
+}
+
+interface BillForm {
+    customerName: string;
+    customerPhone: string;
+    sellerName: string;
+    orderNumber: string;
+    discount: string;
+    extraDiscount: string;
+    exchangeValue: string;
+    advancePaid: string;
+    items: ItemForm[];
+}
+
+type ItemFieldKey = Exclude<
+    keyof ItemForm,
+    "id" | "code" | "diamondDetails" | "stoneDetails" | "beadDetails"
+>;
+
+const text = (v: unknown) => (v === null || v === undefined ? "" : String(v));
+
+const toDetailForm = (d: Detail): DetailForm => ({
+    id: d.id,
+    name: text(d.name),
+    weight: text(d.weight),
+    quantity: text(d.quantity),
+    price: text(d.price),
+    rate: text(d.rate),
+    color: text(d.color),
+    clarity: text(d.clarity),
+    cut: text(d.cut),
+});
+
+const toItemForm = (item: SoldItem): ItemForm => ({
+    id: item.id,
+    code: item.itemCode || item.productCode || "",
+    categoryName: text(item.categoryName),
+    description: text(item.description),
+    metal: text(item.metal),
+    carat: text(item.carat),
+    workerName: text(item.workerName),
+    netWeight: text(item.netWeight),
+    wastagePercent: text(item.wastagePercent),
+    wastageGram: text(item.wastageGram),
+    making: text(item.making),
+    stonesTotal: text(item.stonesTotal),
+    itemTotal: text(item.itemTotal),
+    advance: text(item.advance),
+    diamondDetails: (item.diamondDetails || []).map(toDetailForm),
+    stoneDetails: (item.stoneDetails || []).map(toDetailForm),
+    beadDetails: item.beadDetails ? toDetailForm(item.beadDetails) : null,
+});
+
+const buildForm = (sale: Sale): BillForm => ({
+    customerName: sale.customer?.name || "",
+    customerPhone: sale.customer?.phone || "",
+    sellerName: text(sale.sellerName),
+    orderNumber: text(sale.orderNumber),
+    discount: String(num(sale.discount)),
+    extraDiscount: String(num(sale.extraDiscount)),
+    exchangeValue: String(num(sale.exchangeValue)),
+    advancePaid: String(num(sale.advancePaid)),
+    items: soldItems(sale).map(toItemForm), // returned items are not editable
+});
+
+// Required numbers: empty means 0. Optional numbers: empty means "not set".
+const reqNum = (v: string) => (v.trim() === "" ? 0 : Number(v));
+const optNum = (v: string) => (v.trim() === "" ? null : Number(v));
+
+const toDetailPayload = (d: DetailForm): UpdateDetailPayload => ({
+    id: d.id,
+    name: d.name.trim(),
+    weight: optNum(d.weight),
+    quantity: optNum(d.quantity),
+    price: optNum(d.price),
+    rate: optNum(d.rate),
+    color: d.color.trim(),
+    clarity: d.clarity.trim(),
+    cut: d.cut.trim(),
+});
+
+const toItemPayload = (i: ItemForm): UpdateItemPayload => ({
+    id: i.id,
+    categoryName: i.categoryName.trim(),
+    description: i.description.trim(),
+    metal: i.metal.trim(),
+    carat: i.carat.trim(),
+    workerName: i.workerName.trim(),
+    netWeight: reqNum(i.netWeight),
+    wastagePercent: reqNum(i.wastagePercent),
+    wastageGram: reqNum(i.wastageGram),
+    making: reqNum(i.making),
+    stonesTotal: reqNum(i.stonesTotal),
+    itemTotal: reqNum(i.itemTotal),
+    advance: reqNum(i.advance),
+    diamondDetails: i.diamondDetails.map(toDetailPayload),
+    stoneDetails: i.stoneDetails.map(toDetailPayload),
+    beadDetails: i.beadDetails ? toDetailPayload(i.beadDetails) : null,
+});
+
+const isBad = (n: number | null) => n !== null && (!Number.isFinite(n) || n < 0);
+
+/** Returns an error message, or null when the payload is valid. */
+function validatePayload(p: UpdateSalePayload): string | null {
+    if (!p.customerName) return "Customer name is required.";
+    if ([p.discount, p.extraDiscount, p.exchangeValue, p.advancePaid].some(isBad))
+        return "Bill amounts must be zero or more.";
+
+    for (const [index, item] of p.items.entries()) {
+        const label = `Item ${index + 1}`;
+        const values = [
+            item.netWeight, item.wastagePercent, item.wastageGram, item.making,
+            item.stonesTotal, item.itemTotal, item.advance,
+        ];
+        if (values.some(isBad))
+            return `${label}: weights and amounts must be zero or more.`;
+
+        const rows = [
+            ...item.diamondDetails,
+            ...item.stoneDetails,
+            ...(item.beadDetails ? [item.beadDetails] : []),
+        ];
+        for (const row of rows) {
+            if ([row.weight, row.quantity, row.price, row.rate].some(isBad))
+                return `${label}: weights, quantities and prices must be zero or more.`;
+            if (row.quantity !== null && !Number.isInteger(row.quantity))
+                return `${label}: quantity must be a whole number.`;
+        }
+    }
+    return null;
+}
+
+/* ------------------------------------------------------------------ */
+/* EDIT BILL: small form controls                                      */
+/* ------------------------------------------------------------------ */
 
 function Field({
     label,
@@ -1692,6 +2127,246 @@ function Field({
     );
 }
 
+function TextField({
+    label,
+    value,
+    onChange,
+    readOnly,
+    inputMode,
+    maxLength = 200,
+}: {
+    label: string;
+    value: string;
+    onChange?: (value: string) => void;
+    readOnly?: boolean;
+    inputMode?: "text" | "tel";
+    maxLength?: number;
+}) {
+    return (
+        <Field label={label}>
+            <input
+                className={INPUT_CLS}
+                value={value}
+                readOnly={readOnly}
+                maxLength={maxLength}
+                inputMode={inputMode}
+                autoComplete="off"
+                onChange={(e) => onChange?.(e.target.value)}
+            />
+        </Field>
+    );
+}
+
+function NumberField({
+    label,
+    value,
+    onChange,
+    integer,
+}: {
+    label: string;
+    value: string;
+    onChange: (value: string) => void;
+    integer?: boolean;
+}) {
+    return (
+        <Field label={label}>
+            <input
+                className={INPUT_CLS}
+                type="number"
+                min="0"
+                step={integer ? "1" : "any"}
+                inputMode={integer ? "numeric" : "decimal"}
+                value={value}
+                onChange={(e) => onChange(e.target.value)}
+                // Stops the mouse wheel from silently changing a focused number.
+                onWheel={(e) => e.currentTarget.blur()}
+            />
+        </Field>
+    );
+}
+
+/* ------------------------------------------------------------------ */
+/* EDIT BILL: diamond / stone / bead rows                              */
+/* ------------------------------------------------------------------ */
+
+function DetailEditor({
+    type,
+    row,
+    label,
+    onChange,
+}: {
+    type: DetailType;
+    row: DetailForm;
+    label: string;
+    onChange: (next: DetailForm) => void;
+}) {
+    const isDiamond = type === "diamond";
+    const set = (key: Exclude<keyof DetailForm, "id">) => (value: string) =>
+        onChange({ ...row, [key]: value });
+
+    return (
+        <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+            <p className="mb-2 text-xs font-semibold text-slate-600">{label}</p>
+            <div className={`grid grid-cols-2 gap-3 ${type === "bead" ? "sm:grid-cols-3" : "sm:grid-cols-4"}`}>
+                {type !== "bead" && (
+                    <TextField label="Name" value={row.name} onChange={set("name")} />
+                )}
+                <NumberField label="Weight (g)" value={row.weight} onChange={set("weight")} />
+                <NumberField label="Quantity" value={row.quantity} onChange={set("quantity")} integer />
+                <NumberField label="Price (Rs.)" value={row.price} onChange={set("price")} />
+                {isDiamond && (
+                    <>
+                        <NumberField label="Rate (Rs.)" value={row.rate} onChange={set("rate")} />
+                        <TextField label="Color" value={row.color} onChange={set("color")} maxLength={50} />
+                        <TextField label="Clarity" value={row.clarity} onChange={set("clarity")} maxLength={50} />
+                        <TextField label="Cut" value={row.cut} onChange={set("cut")} maxLength={50} />
+                    </>
+                )}
+            </div>
+        </div>
+    );
+}
+
+/* ------------------------------------------------------------------ */
+/* EDIT BILL: one item (collapsible)                                   */
+/* ------------------------------------------------------------------ */
+
+function ItemEditor({
+    index,
+    item,
+    defaultOpen,
+    onChange,
+}: {
+    index: number;
+    item: ItemForm;
+    defaultOpen: boolean;
+    onChange: (next: ItemForm) => void;
+}) {
+    const set = (key: ItemFieldKey) => (value: string) =>
+        onChange({ ...item, [key]: value } as ItemForm);
+
+    const setRow = (
+        kind: "diamondDetails" | "stoneDetails",
+        rowIndex: number,
+        next: DetailForm
+    ) =>
+        onChange({
+            ...item,
+            [kind]: item[kind].map((row, i) => (i === rowIndex ? next : row)),
+        });
+
+    const title = item.categoryName || item.description || "Jewellery item";
+
+    return (
+        <details
+            open={defaultOpen}
+            className="group rounded-xl border border-slate-200 bg-white"
+        >
+            <summary
+                className={`flex cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-4 py-3 ${FOCUS} [&::-webkit-details-marker]:hidden`}
+            >
+                <span className="flex min-w-0 items-center gap-3">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-xs font-semibold text-slate-600">
+                        {String(index + 1).padStart(2, "0")}
+                    </span>
+                    <span className="min-w-0">
+                        <span className="block truncate text-sm font-semibold text-slate-900">{title}</span>
+                        <span className="block truncate font-mono text-xs text-slate-500">
+                            {item.code || "No item code"}
+                        </span>
+                    </span>
+                </span>
+
+                <span className="flex shrink-0 items-center gap-3">
+                    <span className="text-sm font-semibold text-slate-900">{money(item.itemTotal)}</span>
+                    <ChevronDown
+                        size={16}
+                        className="text-slate-500 transition-transform group-open:rotate-180"
+                    />
+                </span>
+            </summary>
+
+            <div className="space-y-5 border-t border-slate-100 p-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <TextField label="Item code (locked)" value={item.code} readOnly />
+                    <TextField label="Category" value={item.categoryName} onChange={set("categoryName")} />
+                    <TextField label="Description" value={item.description} onChange={set("description")} />
+                    <TextField label="Metal" value={item.metal} onChange={set("metal")} maxLength={50} />
+                    <TextField label="Carat" value={item.carat} onChange={set("carat")} maxLength={50} />
+                    <TextField label="Worker" value={item.workerName} onChange={set("workerName")} />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                    <NumberField label="Net weight (g)" value={item.netWeight} onChange={set("netWeight")} />
+                    <NumberField label="Wastage (%)" value={item.wastagePercent} onChange={set("wastagePercent")} />
+                    <NumberField label="Wastage weight (g)" value={item.wastageGram} onChange={set("wastageGram")} />
+                    <NumberField label="Making (Rs.)" value={item.making} onChange={set("making")} />
+                    <NumberField label="Stones total (Rs.)" value={item.stonesTotal} onChange={set("stonesTotal")} />
+                    <NumberField label="Item advance (Rs.)" value={item.advance} onChange={set("advance")} />
+                    <NumberField label="Item total (Rs.)" value={item.itemTotal} onChange={set("itemTotal")} />
+                </div>
+
+                {item.diamondDetails.length > 0 && (
+                    <div className="space-y-2">
+                        <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+                            Diamond details
+                        </h4>
+                        {item.diamondDetails.map((row, i) => (
+                            <DetailEditor
+                                key={row.id ?? i}
+                                type="diamond"
+                                label={`Diamond ${i + 1}`}
+                                row={row}
+                                onChange={(next) => setRow("diamondDetails", i, next)}
+                            />
+                        ))}
+                    </div>
+                )}
+
+                {item.stoneDetails.length > 0 && (
+                    <div className="space-y-2">
+                        <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+                            Stone details
+                        </h4>
+                        {item.stoneDetails.map((row, i) => (
+                            <DetailEditor
+                                key={row.id ?? i}
+                                type="stone"
+                                label={`Stone ${i + 1}`}
+                                row={row}
+                                onChange={(next) => setRow("stoneDetails", i, next)}
+                            />
+                        ))}
+                    </div>
+                )}
+
+                {item.beadDetails && (
+                    <div className="space-y-2">
+                        <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+                            Bead details
+                        </h4>
+                        <DetailEditor
+                            type="bead"
+                            label="Bead"
+                            row={item.beadDetails}
+                            onChange={(next) => onChange({ ...item, beadDetails: next })}
+                        />
+                    </div>
+                )}
+
+                <p className="text-xs text-slate-500">
+                    Item total is saved exactly as entered. If you change weights, making or stone prices,
+                    update the item total too.
+                </p>
+            </div>
+        </details>
+    );
+}
+
+/* ------------------------------------------------------------------ */
+/* EDIT BILL: dialog                                                   */
+/* ------------------------------------------------------------------ */
+
 function EditBillModal({
     sale,
     onCancel,
@@ -1701,47 +2376,55 @@ function EditBillModal({
     onCancel: () => void;
     onSave: (payload: UpdateSalePayload) => Promise<void>;
 }) {
-    const [form, setForm] = useState({
-        customerName: sale.customer?.name || "",
-        customerPhone: sale.customer?.phone || "",
-        discount: String(num(sale.discount)),
-        extraDiscount: String(num(sale.extraDiscount)),
-        exchangeValue: String(num(sale.exchangeValue)),
-        advancePaid: String(num(sale.advancePaid)),
-    });
+    const [form, setForm] = useState<BillForm>(() => buildForm(sale));
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
 
-    const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
-        setForm((f) => ({ ...f, [key]: e.target.value }));
+    const setField = (key: Exclude<keyof BillForm, "items">) => (value: string) =>
+        setForm((f) => ({ ...f, [key]: value }));
+
+    const setItem = (index: number, next: ItemForm) =>
+        setForm((f) => ({
+            ...f,
+            items: f.items.map((item, i) => (i === index ? next : item)),
+        }));
 
     // Remaining = items - discounts - exchange - advance, so the change in each
-    // field moves the remaining balance by the same amount.
+    // field moves the remaining balance by the same amount. The server
+    // recalculates this itself; this value is only a live preview.
     const estimatedRemaining = useMemo(() => {
+        const oldItems = soldItems(sale).reduce((sum, i) => sum + num(i.itemTotal), 0);
+        const newItems = form.items.reduce((sum, i) => sum + num(i.itemTotal), 0);
+
         const delta =
+            (newItems - oldItems) +
             num(sale.discount) + num(sale.extraDiscount) - num(form.discount) - num(form.extraDiscount) +
             (num(sale.exchangeValue) - num(form.exchangeValue)) +
             (num(sale.advancePaid) - num(form.advancePaid));
         return num(sale.finalTotal) + delta;
     }, [form, sale]);
 
+    const returnedCount = (sale.items?.length || 0) - form.items.length;
+
     const submit = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (busy) return;
         setError("");
 
         const payload: UpdateSalePayload = {
             customerName: form.customerName.trim(),
             customerPhone: form.customerPhone.trim(),
-            discount: num(form.discount),
-            extraDiscount: num(form.extraDiscount),
-            exchangeValue: num(form.exchangeValue),
-            advancePaid: num(form.advancePaid),
+            sellerName: form.sellerName.trim(),
+            orderNumber: form.orderNumber.trim(),
+            discount: reqNum(form.discount),
+            extraDiscount: reqNum(form.extraDiscount),
+            exchangeValue: reqNum(form.exchangeValue),
+            advancePaid: reqNum(form.advancePaid),
+            items: form.items.map(toItemPayload),
         };
 
-        if (!payload.customerName) return setError("Customer name is required.");
-        const amounts = [payload.discount, payload.extraDiscount, payload.exchangeValue, payload.advancePaid];
-        if (amounts.some((n) => !Number.isFinite(n) || n < 0))
-            return setError("Amounts must be zero or more.");
+        const problem = validatePayload(payload);
+        if (problem) return setError(problem);
 
         setBusy(true);
         try {
@@ -1753,9 +2436,9 @@ function EditBillModal({
     };
 
     return (
-        <Modal title="Edit bill" onClose={onCancel} busy={busy}>
-            <form onSubmit={submit}>
-                <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4 sm:px-6">
+        <Modal title="Edit bill" onClose={onCancel} busy={busy} wide>
+            <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+                <div className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-200 px-5 py-4 sm:px-6">
                     <div>
                         <h2 className="text-lg font-semibold text-slate-900">Edit bill</h2>
                         <p className="text-sm text-slate-500">{sale.billSerialNumber}</p>
@@ -1772,46 +2455,65 @@ function EditBillModal({
                     </button>
                 </div>
 
-                <div className="space-y-5 px-5 py-5 sm:px-6">
+                <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-5 py-5 sm:px-6">
                     <fieldset>
-                        <legend className="mb-2 text-sm font-semibold text-slate-900">Customer</legend>
+                        <legend className="mb-2 text-sm font-semibold text-slate-900">Customer and bill</legend>
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                            <Field label="Customer name">
-                                <input className={INPUT_CLS} value={form.customerName} onChange={set("customerName")} />
-                            </Field>
-                            <Field label="Phone">
-                                <input className={INPUT_CLS} value={form.customerPhone} onChange={set("customerPhone")} inputMode="tel" />
-                            </Field>
+                            <TextField label="Customer name" value={form.customerName} onChange={setField("customerName")} />
+                            <TextField label="Phone" value={form.customerPhone} onChange={setField("customerPhone")} inputMode="tel" maxLength={30} />
+                            <TextField label="Seller" value={form.sellerName} onChange={setField("sellerName")} />
+                            <TextField label="Order number" value={form.orderNumber} onChange={setField("orderNumber")} maxLength={50} />
                         </div>
                     </fieldset>
 
                     <fieldset>
                         <legend className="mb-2 text-sm font-semibold text-slate-900">Payment</legend>
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                            <Field label="Discount (Rs.)">
-                                <input className={INPUT_CLS} type="number" min="0" step="0.01" inputMode="decimal" value={form.discount} onChange={set("discount")} />
-                            </Field>
-                            <Field label="Extra discount (Rs.)">
-                                <input className={INPUT_CLS} type="number" min="0" step="0.01" inputMode="decimal" value={form.extraDiscount} onChange={set("extraDiscount")} />
-                            </Field>
-                            <Field label="Exchange value (Rs.)">
-                                <input className={INPUT_CLS} type="number" min="0" step="0.01" inputMode="decimal" value={form.exchangeValue} onChange={set("exchangeValue")} />
-                            </Field>
-                            <Field label="Advance paid (Rs.)">
-                                <input className={INPUT_CLS} type="number" min="0" step="0.01" inputMode="decimal" value={form.advancePaid} onChange={set("advancePaid")} />
-                            </Field>
+                        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                            <NumberField label="Discount (Rs.)" value={form.discount} onChange={setField("discount")} />
+                            <NumberField label="Extra discount (Rs.)" value={form.extraDiscount} onChange={setField("extraDiscount")} />
+                            <NumberField label="Exchange value (Rs.)" value={form.exchangeValue} onChange={setField("exchangeValue")} />
+                            <NumberField label="Advance paid (Rs.)" value={form.advancePaid} onChange={setField("advancePaid")} />
                         </div>
                     </fieldset>
 
-                    <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm">
-                        <span className="font-medium text-slate-600">
-                            {estimatedRemaining < 0 ? "Overpaid (new)" : "Remaining (new)"}
-                        </span>
-                        <span className={`font-semibold ${estimatedRemaining > 0 ? "text-red-700" : "text-emerald-700"}`}>
-                            {money(Math.abs(estimatedRemaining))}
-                        </span>
-                    </div>
+                    <section aria-label="Items in this bill">
+                        <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-900">
+                            <Gem size={16} className="text-slate-500" />
+                            Items
+                            <span className="rounded-full bg-slate-200/70 px-2 py-0.5 text-xs font-semibold text-slate-700">
+                                {form.items.length}
+                            </span>
+                        </h3>
 
+                        {returnedCount > 0 && (
+                            <p className="mb-2 text-xs font-medium text-red-600">
+                                {returnedCount} returned item(s) are not shown and can't be edited.
+                            </p>
+                        )}
+
+                        {form.items.length ? (
+                            <div className="space-y-3">
+                                {form.items.map((item, index) => (
+                                    <ItemEditor
+                                        key={item.id}
+                                        index={index}
+                                        item={item}
+                                        defaultOpen={index === 0}
+                                        onChange={(next) => setItem(index, next)}
+                                    />
+                                ))}
+                            </div>
+                        ) : (
+                            <div className="rounded-lg border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-500">
+                                {returnedCount > 0
+                                    ? "All items on this bill were returned."
+                                    : "No item details were saved for this bill."}
+                            </div>
+                        )}
+                    </section>
+                </div>
+
+                <div className="shrink-0 space-y-3 border-t border-slate-200 px-5 py-4 sm:px-6">
                     {error && (
                         <p
                             role="alert"
@@ -1820,25 +2522,36 @@ function EditBillModal({
                             {error}
                         </p>
                     )}
-                </div>
 
-                <div className="flex flex-col-reverse gap-2 border-t border-slate-200 px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
-                    <button
-                        type="button"
-                        onClick={onCancel}
-                        disabled={busy}
-                        className={`${BTN_SECONDARY} ${BTN_SIZE_LG}`}
-                    >
-                        Cancel
-                    </button>
-                    <button
-                        type="submit"
-                        disabled={busy}
-                        className={`${BTN_PRIMARY} ${BTN_SIZE_LG}`}
-                    >
-                        {busy && <Loader2 size={16} className="animate-spin" />}
-                        Save changes
-                    </button>
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm sm:justify-start">
+                            <span className="font-medium text-slate-600">
+                                {estimatedRemaining < 0 ? "Overpaid (new)" : "Remaining (new)"}
+                            </span>
+                            <span className={`font-semibold ${estimatedRemaining > 0 ? "text-red-700" : "text-emerald-700"}`}>
+                                {money(Math.abs(estimatedRemaining))}
+                            </span>
+                        </div>
+
+                        <div className="flex flex-col-reverse gap-2 sm:flex-row">
+                            <button
+                                type="button"
+                                onClick={onCancel}
+                                disabled={busy}
+                                className={`${BTN_SECONDARY} ${BTN_SIZE_LG}`}
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="submit"
+                                disabled={busy}
+                                className={`${BTN_PRIMARY} ${BTN_SIZE_LG}`}
+                            >
+                                {busy && <Loader2 size={16} className="animate-spin" />}
+                                Save changes
+                            </button>
+                        </div>
+                    </div>
                 </div>
             </form>
         </Modal>
