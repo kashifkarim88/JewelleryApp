@@ -12,6 +12,7 @@ import {
     Search, ChevronDown, ChevronUp, CalendarDays, Gem, RefreshCw, Loader2, X,
     Package, Phone, Wallet, ReceiptText, UserRound, Scale, Coins, Hammer,
     Layers3, Pencil, Printer, Trash2, MoreVertical, RotateCcw,
+    PackageCheck, CalendarCheck, Users,
 } from "lucide-react";
 
 
@@ -133,6 +134,18 @@ interface UpdateSalePayload {
     items: UpdateItemPayload[];
 }
 
+/** Items one seller sold today. */
+interface SellerCount {
+    name: string;
+    items: number;
+}
+
+/** Figures for the "today" cards. */
+interface TodayStats {
+    itemsToday: number;
+    sellers: SellerCount[];
+}
+
 /* ------------------------------------------------------------------ */
 /* HELPERS                                                            */
 /* ------------------------------------------------------------------ */
@@ -164,6 +177,13 @@ const dateText = (value: string) =>
         hour: "2-digit",
         minute: "2-digit",
     });
+
+/** Today's date as YYYY-MM-DD in the device's local time (what <input type="date"> uses). */
+const todayString = () => {
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+};
 
 /* ------------------------------------------------------------------ */
 /* API CALLS (edit / delete)                                          */
@@ -525,6 +545,112 @@ function useSalesHistory() {
 }
 
 /* ------------------------------------------------------------------ */
+/* TODAY'S STATS: items sold today, and per seller                     */
+/*                                                                    */
+/* The invoice list is paginated and filterable, so it can't be used   */
+/* to count "today". This hook asks the same endpoint for today's      */
+/* bills only (from = to = today) and counts items itself. It is       */
+/* independent of the search / date filters on the page.               */
+/* Returned items are not counted.                                     */
+/* ------------------------------------------------------------------ */
+
+const TODAY_PAGE_SIZE = 100;
+const TODAY_MAX_PAGES = 50; // safety stop: 5,000 bills in one day
+
+async function fetchTodayStats(signal: AbortSignal): Promise<TodayStats> {
+    const today = todayString();
+    const bills = new Map<string, Sale>();
+
+    let page = 1;
+    let pages = 1;
+
+    do {
+        const params = new URLSearchParams({
+            page: String(page),
+            pageSize: String(TODAY_PAGE_SIZE),
+            from: today,
+            to: today,
+        });
+
+        const response = await fetch(`/api/sales-history?${params.toString()}`, {
+            cache: "no-store",
+            signal,
+        });
+        const result: ApiResult = await response.json();
+
+        if (!response.ok || !result.success) {
+            throw new Error(result.message || "Failed to load today's sales.");
+        }
+
+        for (const sale of result.data || []) bills.set(sale.billSerialNumber, sale);
+
+        pages = pageCount(result);
+        page += 1;
+    } while (page <= pages && page <= TODAY_MAX_PAGES);
+
+    const perSeller = new Map<string, number>();
+    let itemsToday = 0;
+
+    for (const sale of bills.values()) {
+        const count = soldItems(sale).length;
+        if (count === 0) continue;
+
+        const name = sale.sellerName?.trim() || "No seller";
+        perSeller.set(name, (perSeller.get(name) || 0) + count);
+        itemsToday += count;
+    }
+
+    const sellers = Array.from(perSeller, ([name, items]) => ({ name, items })).sort(
+        (a, b) => b.items - a.items || a.name.localeCompare(b.name)
+    );
+
+    return { itemsToday, sellers };
+}
+
+function useTodayStats() {
+    const [stats, setStats] = useState<TodayStats | null>(null);
+    const [error, setError] = useState(false);
+    const abortRef = useRef<AbortController | null>(null);
+
+    const load = useCallback(async () => {
+        abortRef.current?.abort();
+        const controller = new AbortController();
+        abortRef.current = controller;
+
+        try {
+            const next = await fetchTodayStats(controller.signal);
+            if (controller.signal.aborted) return;
+            setStats(next);
+            setError(false);
+        } catch {
+            if (controller.signal.aborted) return;
+            setError(true); // keep showing the last good numbers, if any
+        }
+    }, []);
+
+    // NOTE: takes no arguments on purpose (same reason as `reload` above).
+    const reload = useCallback(() => {
+        void load();
+    }, [load]);
+
+    useEffect(() => {
+        void load();
+        return () => abortRef.current?.abort();
+    }, [load]);
+
+    // Coming back to the tab: pick up new sales (and the next day, after midnight).
+    useEffect(() => {
+        const onVisible = () => {
+            if (document.visibilityState === "visible") void load();
+        };
+        document.addEventListener("visibilitychange", onVisible);
+        return () => document.removeEventListener("visibilitychange", onVisible);
+    }, [load]);
+
+    return { stats, error, reload };
+}
+
+/* ------------------------------------------------------------------ */
 /* DESIGN TOKENS (one accent: amber; everything else neutral stone)    */
 /* ------------------------------------------------------------------ */
 
@@ -555,6 +681,18 @@ export default function SalesHistory() {
         setSearch, setFrom, setTo, setPage,
         clearFilters, reload, hasFilters,
     } = useSalesHistory();
+
+    const {
+        stats: todayStats,
+        error: todayError,
+        reload: reloadToday,
+    } = useTodayStats();
+
+    // Refresh the invoice list and today's numbers together.
+    const refreshAll = useCallback(() => {
+        reload();
+        reloadToday();
+    }, [reload, reloadToday]);
 
     // Only one invoice expanded at a time.
     const [expanded, setExpanded] = useState<string | null>(null);
@@ -609,7 +747,7 @@ export default function SalesHistory() {
         await updateSale(editing.billSerialNumber, payload);
         clearSalesHistoryCache(); // our own change: never show a stale copy
         setEditing(null);
-        reload();
+        refreshAll();
     };
 
     const handleDelete = async () => {
@@ -618,6 +756,7 @@ export default function SalesHistory() {
         clearSalesHistoryCache();
         setDeleting(null);
         setExpanded(null);
+        reloadToday();
 
         // Deleted the last bill on this page: step back one page.
         // (If bills vanish elsewhere, the hook also clamps to the last page.)
@@ -634,7 +773,7 @@ export default function SalesHistory() {
 
         clearSalesHistoryCache(); // totals changed: never show a stale copy
         setItemAction(null);
-        reload();
+        refreshAll();
     };
 
     // Collapse any open invoice and return to the top when changing page.
@@ -653,9 +792,15 @@ export default function SalesHistory() {
     return (
         <main className="min-h-screen bg-gradient-to-br from-slate-100 via-slate-50 to-indigo-50/70 px-4 py-6 text-slate-800 sm:px-6 lg:px-8">
             <div className="mx-auto max-w-[1400px] space-y-6">
-                <PageHeader loading={loading || refreshing} onRefresh={reload} />
+                <PageHeader loading={loading || refreshing} onRefresh={refreshAll} />
 
-                {summary && !error && <SummaryBar summary={summary} />}
+                {!error && (
+                    <SalesStatsBar
+                        totalItemsSold={summary?.totalItems}
+                        today={todayStats}
+                        todayError={todayError}
+                    />
+                )}
 
                 <FiltersBar
                     search={search}
@@ -687,7 +832,7 @@ export default function SalesHistory() {
                     </div>
 
                     {error ? (
-                        <ErrorState message={error} onRetry={reload} />
+                        <ErrorState message={error} onRetry={refreshAll} />
                     ) : !loading && sales.length === 0 ? (
                         <EmptyState hasFilters={hasFilters} onClear={clearFilters} />
                     ) : (
@@ -796,7 +941,7 @@ export default function SalesHistory() {
 }
 
 /* ------------------------------------------------------------------ */
-/* COMPONENTS: page header, summary, filters, pagination, states       */
+/* COMPONENTS: page header, stats, filters, pagination, states         */
 /* ------------------------------------------------------------------ */
 
 function PageHeader({
@@ -838,31 +983,132 @@ function PageHeader({
     );
 }
 
-function SummaryBar({ summary }: { summary: Summary }) {
-    const stats = [
-        { label: "Total bills", value: summary.totalBills.toLocaleString("en-PK") },
-        { label: "Total sales", value: money(summary.totalSales) },
-        { label: "Advance received", value: money(summary.totalAdvancePaid) },
-        { label: "Remaining balance", value: money(summary.totalRemainingBalance) },
-    ];
+/**
+ * Three cards: total items sold, items sold today, and today's items per seller.
+ */
+function SalesStatsBar({
+    totalItemsSold,
+    today,
+    todayError,
+}: {
+    totalItemsSold: number | undefined;
+    today: TodayStats | null;
+    todayError: boolean;
+}) {
+    const fmt = (n: number | undefined | null) =>
+        n === undefined || n === null ? "—" : n.toLocaleString("en-PK");
 
     return (
         <section
-            aria-label="Summary"
-            className="grid grid-cols-2 divide-slate-200 overflow-hidden rounded-2xl border border-white/80 bg-white/90 shadow-lg shadow-slate-200/60 backdrop-blur-sm lg:grid-cols-4 lg:divide-x"
+            aria-label="Items sold"
+            className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1.6fr]"
         >
-            {stats.map((stat, i) => (
-                <div
-                    key={stat.label}
-                    className={`min-w-0 px-4 py-3.5 sm:px-5 ${i % 2 === 1 ? "border-l border-slate-200 lg:border-l-0" : ""} ${i > 1 ? "border-t border-slate-200 lg:border-t-0" : ""}`}
-                >
-                    <p className="text-xs font-medium text-slate-500">{stat.label}</p>
-                    <p className="mt-1 break-words text-base font-semibold text-slate-900 sm:text-lg">
-                        {stat.value}
-                    </p>
-                </div>
-            ))}
+            <StatCard
+                icon={<PackageCheck size={18} />}
+                label="Total items sold"
+                value={fmt(totalItemsSold)}
+                hint="All bills"
+            />
+
+            <StatCard
+                icon={<CalendarCheck size={18} />}
+                label="Items sold today"
+                value={today ? fmt(today.itemsToday) : "—"}
+                hint={todayError ? "Couldn't refresh today's figures" : "Since midnight"}
+                hintIsError={todayError}
+            />
+
+            <SellersTodayCard today={today} error={todayError} />
         </section>
+    );
+}
+
+function StatCard({
+    icon,
+    label,
+    value,
+    hint,
+    hintIsError,
+}: {
+    icon: React.ReactNode;
+    label: string;
+    value: string;
+    hint: string;
+    hintIsError?: boolean;
+}) {
+    return (
+        <div className="min-w-0 rounded-2xl border border-white/80 bg-white/90 p-4 shadow-lg shadow-slate-200/50 backdrop-blur-sm sm:p-5">
+            <div className="flex items-center gap-2 text-slate-500">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+                    {icon}
+                </span>
+                <p className="text-sm font-medium">{label}</p>
+            </div>
+            <p className="mt-3 text-3xl font-semibold tracking-tight text-slate-900">{value}</p>
+            <p className={`mt-1 text-xs ${hintIsError ? "font-medium text-red-600" : "text-slate-500"}`}>
+                {hint}
+            </p>
+        </div>
+    );
+}
+
+function SellersTodayCard({
+    today,
+    error,
+}: {
+    today: TodayStats | null;
+    error: boolean;
+}) {
+    const sellers = today?.sellers || [];
+
+    return (
+        <div className="min-w-0 rounded-2xl border border-white/80 bg-white/90 p-4 shadow-lg shadow-slate-200/50 backdrop-blur-sm sm:col-span-2 sm:p-5 lg:col-span-1">
+            <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-slate-500">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+                        <Users size={18} />
+                    </span>
+                    <p className="text-sm font-medium">Sold today by seller</p>
+                </div>
+                {error && (
+                    <span className="text-xs font-medium text-red-600">Couldn't refresh</span>
+                )}
+            </div>
+
+            {!today ? (
+                <p className="mt-3 flex items-center gap-2 text-sm text-slate-500">
+                    {error ? (
+                        "Today's sales could not be loaded."
+                    ) : (
+                        <>
+                            <Loader2 size={14} className="animate-spin" />
+                            Loading today's sales…
+                        </>
+                    )}
+                </p>
+            ) : sellers.length === 0 ? (
+                <p className="mt-3 text-sm text-slate-500">No items sold yet today.</p>
+            ) : (
+                <ul className="mt-3 max-h-36 divide-y divide-slate-100 overflow-y-auto pr-1">
+                    {sellers.map((seller) => (
+                        <li
+                            key={seller.name}
+                            className="flex items-center justify-between gap-3 py-1.5 first:pt-0 last:pb-0"
+                        >
+                            <span className="flex min-w-0 items-center gap-2">
+                                <UserRound size={14} className="shrink-0 text-slate-400" />
+                                <span className="truncate text-sm font-medium text-slate-800">
+                                    {seller.name}
+                                </span>
+                            </span>
+                            <span className="shrink-0 rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-700">
+                                {seller.items.toLocaleString("en-PK")} {seller.items === 1 ? "item" : "items"}
+                            </span>
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </div>
     );
 }
 
