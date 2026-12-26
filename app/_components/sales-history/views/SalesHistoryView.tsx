@@ -1,9 +1,8 @@
 "use client";
 
 import { Loader2, RotateCcw, Trash2 } from "lucide-react";
-import { PrintInvoice } from "../../PrintInvoice";
 import { TH } from "../constants/salesHistory.styles";
-import { money, saleToPrintData } from "../utils/salesHistory.helpers";
+import { money } from "../utils/salesHistory.helpers";
 import { useSalesHistoryPage } from "../hooks/useSalesHistoryPage";
 import { PageHeader, SalesStatsBar, FiltersBar, Pagination, ErrorState, EmptyState, MemoInvoiceRow, MemoInvoiceCard, EditBillModal, ConfirmDeleteDialog, ConfirmActionDialog, BillViewDialog } from "../components/SalesHistoryComponents";
 
@@ -12,8 +11,8 @@ export default function SalesHistoryView() {
         sales, loading, refreshing, error, summary, search, from, to, page, totalPages, totalBills,
         setSearch, setFrom, setTo, setPage, clearFilters, reload, hasFilters,
         todayStats, todayError, reloadToday, refreshAll, expanded, toggle,
-        editing, setEditing, deleting, setDeleting, printingSale, viewingSale, closeView, itemAction, setItemAction,
-        openPrint, openReturnItem, openDeleteItem, openEdit, openView, openDelete,
+        editing, setEditing, deleting, setDeleting, viewingSale, closeView, itemAction, setItemAction,
+        openReturnItem, openDeleteItem, openEdit, openView, openDelete,
         handleSave, handleDelete, handleItemAction, handlePageChange, showPagination,
     } = useSalesHistoryPage();
 
@@ -89,7 +88,6 @@ export default function SalesHistoryView() {
                                                 onToggle={toggle}
                                                 onEdit={openEdit}
                                                 onDelete={openDelete}
-                                                onPrint={openPrint}
                                                 onViewBill={openView}
                                                 onReturnItem={openReturnItem}
                                                 onDeleteItem={openDeleteItem}
@@ -109,7 +107,6 @@ export default function SalesHistoryView() {
                                         onToggle={toggle}
                                         onEdit={openEdit}
                                         onDelete={openDelete}
-                                        onPrint={openPrint}
                                         onViewBill={openView}
                                         onReturnItem={openReturnItem}
                                         onDeleteItem={openDeleteItem}
@@ -165,10 +162,6 @@ export default function SalesHistoryView() {
 
             {viewingSale && <BillViewDialog sale={viewingSale} onClose={closeView} />}
 
-            {printingSale && (() => {
-                const printData = saleToPrintData(printingSale);
-                return <PrintInvoice {...printData} />;
-            })()}
         </main>
     );
 }

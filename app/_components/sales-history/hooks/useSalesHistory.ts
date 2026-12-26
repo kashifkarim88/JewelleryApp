@@ -128,8 +128,7 @@ export function useSalesHistory() {
         // Debounce only while typing a NEW search. Page changes and cached
         // queries go out immediately.
         const delay =
-            !cacheGet(query) && search !== lastSearchRef.current ? 300 : 0;
-        lastSearchRef.current = search;
+            search !== lastSearchRef.current ? 300 : 0;
 
         const timer = window.setTimeout(load, delay);
         return () => {

@@ -1,8 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import type { Sale, SoldItem, UpdateSalePayload } from "../types/salesHistory.types";
-import { soldItems } from "../utils/salesHistory.helpers";
 import { deleteSale, updateSale, returnItem, deleteItem, clearSalesHistoryCache } from "../services/salesHistory.api";
 import { useSalesHistory } from "./useSalesHistory";
 import { useTodayStats } from "./useTodayStats";
@@ -36,7 +35,6 @@ export function useSalesHistoryPage() {
 
     const [editing, setEditing] = useState<Sale | null>(null);
     const [deleting, setDeleting] = useState<Sale | null>(null);
-    const [printingSale, setPrintingSale] = useState<Sale | null>(null);
     // View-only invoice dialog (no printing).
     const [viewingSale, setViewingSale] = useState<Sale | null>(null);
     const [itemAction, setItemAction] = useState<{
@@ -44,26 +42,6 @@ export function useSalesHistoryPage() {
         sale: Sale;
         item: SoldItem;
     } | null>(null);
-
-    // PrintInvoice is rendered first; then the browser print dialog is opened.
-    useEffect(() => {
-        if (!printingSale) return;
-
-        const handleAfterPrint = () => setPrintingSale(null);
-        window.addEventListener("afterprint", handleAfterPrint);
-
-        const timer = window.setTimeout(() => window.print(), 400);
-        return () => {
-            window.clearTimeout(timer);
-            window.removeEventListener("afterprint", handleAfterPrint);
-        };
-    }, [printingSale]);
-
-    const openPrint = useCallback((sale: Sale) => {
-        // Nothing to print when every item on the bill was returned.
-        if ((sale.items?.length || 0) > 0 && soldItems(sale).length === 0) return;
-        setPrintingSale(sale);
-    }, []);
 
     const openReturnItem = useCallback(
         (sale: Sale, item: SoldItem) => setItemAction({ type: "return", sale, item }),
@@ -130,8 +108,8 @@ export function useSalesHistoryPage() {
         sales, loading, refreshing, error, summary, search, from, to, page, totalPages, totalBills,
         setSearch, setFrom, setTo, setPage, clearFilters, reload, hasFilters,
         todayStats, todayError, reloadToday, refreshAll, expanded, toggle,
-        editing, setEditing, deleting, setDeleting, printingSale, viewingSale, closeView, itemAction, setItemAction,
-        openPrint, openReturnItem, openDeleteItem, openEdit, openView, openDelete,
+        editing, setEditing, deleting, setDeleting, viewingSale, closeView, itemAction, setItemAction,
+        openReturnItem, openDeleteItem, openEdit, openView, openDelete,
         handleSave, handleDelete, handleItemAction, handlePageChange, showPagination,
     };
 }

@@ -1,13 +1,14 @@
 "use client";
 
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { PrintInvoice } from "../../PrintInvoice";
 import {
- Search, ChevronDown, ChevronUp, ChevronRight, CalendarDays, Gem, RefreshCw, Loader2, X,
- Package, Phone, Wallet, ReceiptText, UserRound, Scale, Coins, Hammer, Layers3, Pencil, Printer,
- Trash2, MoreVertical, RotateCcw, PackageCheck, CalendarCheck, Users, Clock, Eye,
+    Search, ChevronDown, ChevronUp, ChevronRight, CalendarDays, Gem, RefreshCw, Loader2, X,
+    Package, Phone, Wallet, ReceiptText, UserRound, Scale, Coins, Hammer, Layers3, Pencil, Printer,
+    Trash2, MoreVertical, RotateCcw, PackageCheck, CalendarCheck, Users, Clock, Eye,
 } from "lucide-react";
 import type { Detail, Sale, SoldItem, TodayItem, TodayStats, SellerGroup, UpdateSalePayload } from "../types/salesHistory.types";
-import { money, numeric, isReturned, soldItems, dateText, timeText, todayString, itemTitle, itemCodeText, toNumber } from "../utils/salesHistory.helpers";
+import { money, numeric, isReturned, soldItems, dateText, timeText, todayString, itemTitle, itemCodeText, toNumber, saleToPrintData } from "../utils/salesHistory.helpers";
 import { BTN_PRIMARY, BTN_SECONDARY, BTN_DANGER, BTN_SIZE, BTN_SIZE_LG, INPUT_CLS, TH, FOCUS } from "../constants/salesHistory.styles";
 import type { BillForm, DetailForm, ItemForm, ItemFieldKey } from "../utils/editBill.helpers";
 import { buildForm, num, reqNum, toItemPayload, validatePayload } from "../utils/editBill.helpers";
@@ -841,7 +842,6 @@ function RowActions({
     onToggle,
     onEdit,
     onDelete,
-    onPrint,
     large,
 }: {
     sale: Sale;
@@ -849,11 +849,9 @@ function RowActions({
     onToggle: (id: string) => void;
     onEdit: (sale: Sale) => void;
     onDelete: (sale: Sale) => void;
-    onPrint: (sale: Sale) => void;
     large?: boolean;
 }) {
     const size = large ? BTN_SIZE_LG : BTN_SIZE;
-    const allReturned = (sale.items?.length || 0) > 0 && soldItems(sale).length === 0;
 
     return (
         <div className={`flex items-center gap-2 ${large ? "w-full" : "justify-end"}`}>
@@ -868,17 +866,6 @@ function RowActions({
                 {isOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
             </button>
 
-            <button
-                type="button"
-                onClick={() => onPrint(sale)}
-                disabled={allReturned}
-                title={allReturned ? "All items on this bill were returned" : "Print this invoice"}
-                className={`${BTN_PRIMARY} ${size} ${large ? "flex-1" : ""}`}
-            >
-                <Printer size={16} />
-                Print
-            </button>
-
             <ActionMenu sale={sale} onEdit={onEdit} onDelete={onDelete} />
         </div>
     );
@@ -890,14 +877,13 @@ interface InvoiceItemProps {
     onToggle: (id: string) => void;
     onEdit: (sale: Sale) => void;
     onDelete: (sale: Sale) => void;
-    onPrint: (sale: Sale) => void;
     onViewBill: (sale: Sale) => void;
     onReturnItem: (sale: Sale, item: SoldItem) => void;
     onDeleteItem: (sale: Sale, item: SoldItem) => void;
 }
 
 /* Desktop table row (+ expandable detail row) */
-function InvoiceRow({ sale, isOpen, onToggle, onEdit, onDelete, onPrint, onViewBill, onReturnItem, onDeleteItem }: InvoiceItemProps) {
+function InvoiceRow({ sale, isOpen, onToggle, onEdit, onDelete, onViewBill, onReturnItem, onDeleteItem }: InvoiceItemProps) {
     const remaining = Number(sale.finalTotal || 0);
     const itemCount = sale.items?.length || 0;
     const returnedCount = (sale.items || []).filter(isReturned).length;
@@ -963,7 +949,6 @@ function InvoiceRow({ sale, isOpen, onToggle, onEdit, onDelete, onPrint, onViewB
                         onToggle={onToggle}
                         onEdit={onEdit}
                         onDelete={onDelete}
-                        onPrint={onPrint}
                     />
                 </td>
             </tr>
@@ -983,7 +968,7 @@ function InvoiceRow({ sale, isOpen, onToggle, onEdit, onDelete, onPrint, onViewB
 export const MemoInvoiceRow = memo(InvoiceRow);
 
 /* Tablet / mobile card */
-function InvoiceCard({ sale, isOpen, onToggle, onEdit, onDelete, onPrint, onViewBill, onReturnItem, onDeleteItem }: InvoiceItemProps) {
+function InvoiceCard({ sale, isOpen, onToggle, onEdit, onDelete, onViewBill, onReturnItem, onDeleteItem }: InvoiceItemProps) {
     const remaining = Number(sale.finalTotal || 0);
     const itemCount = sale.items?.length || 0;
     const returnedCount = (sale.items || []).filter(isReturned).length;
@@ -1054,7 +1039,6 @@ function InvoiceCard({ sale, isOpen, onToggle, onEdit, onDelete, onPrint, onView
                     onToggle={onToggle}
                     onEdit={onEdit}
                     onDelete={onDelete}
-                    onPrint={onPrint}
                 />
             </div>
 
@@ -1428,33 +1412,34 @@ function BillSubLine({ label, row }: { label: string; row: Detail }) {
     );
 }
 
+
+
 export function BillViewDialog({ sale, onClose }: { sale: Sale; onClose: () => void }) {
-    const items = sale.items || [];
-    const activeItems = items.filter((item) => !isReturned(item));
-    const returnedCount = items.length - activeItems.length;
+    const printData = saleToPrintData(sale);
+    const allReturned = (sale.items?.length || 0) > 0 && soldItems(sale).length === 0;
 
-    const itemsTotal = activeItems.reduce((sum, item) => sum + toNumber(item.itemTotal), 0);
-    const totalDiscount = toNumber(sale.discount) + toNumber(sale.extraDiscount);
-    const remaining = toNumber(sale.finalTotal);
-
-    const phone = sale.customer?.phone?.trim() || "";
+    const handlePrint = () => {
+        if (allReturned) return;
+        // Allow React to finish rendering the invoice before opening print.
+        window.requestAnimationFrame(() => window.print());
+    };
 
     return (
-        <Modal title={`Bill ${sale.billSerialNumber}`} onClose={onClose} wide>
-            {/* Header (fixed) */}
-            <div className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-200 px-5 py-4 sm:px-6">
+        <Modal title={`Invoice ${sale.billSerialNumber}`} onClose={onClose} wide>
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 sm:px-6">
                 <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="text-lg font-semibold text-slate-900">Bill view</h2>
-                        <StatusBadge remaining={remaining} />
-                    </div>
-                    <p className="mt-0.5 break-words text-sm text-slate-500">{sale.billSerialNumber}</p>
+                    <h2 className="truncate text-base font-semibold text-slate-900">
+                        Invoice preview
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                        {sale.billSerialNumber}
+                    </p>
                 </div>
 
                 <button
                     type="button"
                     onClick={onClose}
-                    aria-label="Close"
+                    aria-label="Close invoice preview"
                     title="Close"
                     className={`rounded-lg p-2 text-slate-500 hover:bg-slate-100 ${FOCUS}`}
                 >
@@ -1462,179 +1447,42 @@ export function BillViewDialog({ sale, onClose }: { sale: Sale; onClose: () => v
                 </button>
             </div>
 
-            {/* Body (scrolls) */}
-            <div className="min-h-0 flex-1 space-y-6 overflow-y-auto bg-slate-50 px-4 py-5 sm:px-6">
-                <article className="space-y-6 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
-                    {/* Bill and customer */}
-                    <dl className="grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-3">
-                        <ItemMetric icon={<ReceiptText size={14} />} label="Bill number" value={sale.billSerialNumber} />
-                        <ItemMetric icon={<Clock size={14} />} label="Billing time" value={dateText(sale.createdAt)} />
-                        <ItemMetric icon={<Package size={14} />} label="Order number" value={sale.orderNumber || "—"} />
-                        <ItemMetric icon={<UserRound size={14} />} label="Customer" value={sale.customer?.name || "Unknown customer"} />
-                        <ItemMetric icon={<Phone size={14} />} label="Contact" value={phone || "No phone"} />
-                        <ItemMetric icon={<UserRound size={14} />} label="Seller" value={sale.sellerName?.trim() || "—"} />
-                    </dl>
-
-                    {/* Items */}
-                    <section aria-label="Items on this bill">
-                        <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-900">
-                            <Gem size={16} className="text-slate-500" />
-                            Items
-                            <span className="rounded-full bg-slate-200/70 px-2 py-0.5 text-xs font-semibold text-slate-700">
-                                {items.length}
-                            </span>
-                        </h3>
-
-                        {items.length === 0 ? (
-                            <div className="rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">
-                                No item details were saved for this bill.
-                            </div>
-                        ) : (
-                            <div className="overflow-x-auto rounded-lg border border-slate-200">
-                                <table className="w-full min-w-[680px] border-collapse text-left">
-                                    <thead>
-                                        <tr className="border-b border-slate-200 bg-slate-50">
-                                            <th className={`${TH} w-12`}>#</th>
-                                            <th className={TH}>Item</th>
-                                            <th className={`${TH} text-right`}>Net weight</th>
-                                            <th className={`${TH} text-right`}>Wastage</th>
-                                            <th className={`${TH} text-right`}>Making</th>
-                                            <th className={`${TH} text-right`}>Stones</th>
-                                            <th className={`${TH} text-right`}>Total</th>
-                                        </tr>
-                                    </thead>
-
-                                    {items.map((item, index) => {
-                                        const returned = isReturned(item);
-                                        const hasSub =
-                                            (item.diamondDetails?.length || 0) > 0 ||
-                                            (item.stoneDetails?.length || 0) > 0 ||
-                                            Boolean(item.beadDetails);
-                                        const muted = returned ? "text-red-700" : "text-slate-900";
-
-                                        return (
-                                            <tbody
-                                                key={item.id}
-                                                className={`border-b border-slate-100 last:border-b-0 ${returned ? "bg-red-50/60" : ""}`}
-                                            >
-                                                <tr>
-                                                    <td className="px-4 py-3 align-top text-sm text-slate-500">
-                                                        {String(index + 1).padStart(2, "0")}
-                                                    </td>
-                                                    <td className="px-4 py-3 align-top">
-                                                        <div className="flex flex-wrap items-center gap-2">
-                                                            <p className={`break-words text-sm font-semibold ${muted}`}>
-                                                                {itemTitle(item)}
-                                                            </p>
-                                                            {returned && (
-                                                                <span className="rounded-full border border-red-200 bg-white px-2 py-0.5 text-xs font-semibold text-red-700">
-                                                                    Returned
-                                                                </span>
-                                                            )}
-                                                        </div>
-                                                        <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
-                                                            <span className="font-mono">{itemCodeText(item)}</span>
-                                                            {item.metal && <span>{item.metal}</span>}
-                                                            {item.carat && <span>{item.carat}</span>}
-                                                        </p>
-                                                    </td>
-                                                    <td className="whitespace-nowrap px-4 py-3 text-right align-top text-sm text-slate-700">
-                                                        {numeric(item.netWeight)} g
-                                                    </td>
-                                                    <td className="whitespace-nowrap px-4 py-3 text-right align-top text-sm text-slate-700">
-                                                        {numeric(item.wastagePercent, 2)}%
-                                                        <span className="block text-xs text-slate-500">
-                                                            {numeric(item.wastageGram)} g
-                                                        </span>
-                                                    </td>
-                                                    <td className="whitespace-nowrap px-4 py-3 text-right align-top text-sm text-slate-700">
-                                                        {money(item.making)}
-                                                    </td>
-                                                    <td className="whitespace-nowrap px-4 py-3 text-right align-top text-sm text-slate-700">
-                                                        {money(item.stonesTotal)}
-                                                    </td>
-                                                    <td
-                                                        className={`whitespace-nowrap px-4 py-3 text-right align-top text-sm font-semibold ${returned ? "text-red-700 line-through" : "text-slate-900"}`}
-                                                    >
-                                                        {money(item.itemTotal)}
-                                                    </td>
-                                                </tr>
-
-                                                {hasSub && (
-                                                    <tr>
-                                                        <td />
-                                                        <td colSpan={6} className="px-4 pb-3 pr-4">
-                                                            <ul className="space-y-1 border-l-2 border-slate-100 pl-3">
-                                                                {(item.diamondDetails || []).map((row, i) => (
-                                                                    <BillSubLine key={row.id ?? `d${i}`} label="Diamond" row={row} />
-                                                                ))}
-                                                                {(item.stoneDetails || []).map((row, i) => (
-                                                                    <BillSubLine key={row.id ?? `s${i}`} label="Stone" row={row} />
-                                                                ))}
-                                                                {item.beadDetails && (
-                                                                    <BillSubLine label="Bead" row={item.beadDetails} />
-                                                                )}
-                                                            </ul>
-                                                        </td>
-                                                    </tr>
-                                                )}
-                                            </tbody>
-                                        );
-                                    })}
-                                </table>
-                            </div>
-                        )}
-
-                        {returnedCount > 0 && (
-                            <p className="mt-2 text-xs font-medium text-red-600">
-                                {returnedCount} returned item(s) are not counted in the bill total.
-                            </p>
-                        )}
-                    </section>
-
-                    {/* Totals */}
-                    <section aria-label="Bill totals" className="flex sm:justify-end">
-                        <dl className="w-full divide-y divide-slate-100 rounded-lg border border-slate-200 text-sm sm:max-w-sm">
-                            <div className="flex items-center justify-between gap-4 px-4 py-2.5">
-                                <dt className="text-slate-600">Items total</dt>
-                                <dd className="font-semibold text-slate-900">{money(itemsTotal)}</dd>
-                            </div>
-                            <div className="flex items-center justify-between gap-4 px-4 py-2.5">
-                                <dt className="text-slate-600">Discount</dt>
-                                <dd className="font-semibold text-slate-900">{money(totalDiscount)}</dd>
-                            </div>
-                            <div className="flex items-center justify-between gap-4 px-4 py-2.5">
-                                <dt className="text-slate-600">Exchange value</dt>
-                                <dd className="font-semibold text-slate-900">{money(sale.exchangeValue)}</dd>
-                            </div>
-                            <div className="flex items-center justify-between gap-4 px-4 py-2.5">
-                                <dt className="text-slate-600">Advance paid</dt>
-                                <dd className="font-semibold text-slate-900">{money(sale.advancePaid)}</dd>
-                            </div>
-                            <div className="flex items-center justify-between gap-4 bg-slate-50 px-4 py-3">
-                                <dt className="font-semibold text-slate-900">
-                                    {remaining < 0 ? "Overpaid" : remaining === 0 ? "Balance" : "Remaining"}
-                                </dt>
-                                <dd
-                                    className={`text-base font-semibold ${remaining > 0 ? "text-red-700" : "text-emerald-700"}`}
-                                >
-                                    {money(Math.abs(remaining))}
-                                </dd>
-                            </div>
-                        </dl>
-                    </section>
-                </article>
+            {/* Invoice preview with additional left and right padding */}
+            <div className="min-h-0 flex-1 overflow-auto bg-slate-100 px-6 py-3 sm:px-8 sm:py-5">
+                <div className="mx-auto w-full max-w-[181mm] bg-white shadow-lg pl-5 pr-5">
+                    <PrintInvoice
+                        {...printData}
+                        mode="preview"
+                        invoiceDate={sale.createdAt}
+                    />
+                </div>
             </div>
 
-            {/* Footer (fixed) */}
-            <div className="flex shrink-0 justify-end border-t border-slate-200 px-5 py-4 sm:px-6">
-                <button type="button" onClick={onClose} className={`${BTN_SECONDARY} ${BTN_SIZE_LG}`}>
+            <div className="flex shrink-0 items-center justify-end gap-2 border-t border-slate-200 bg-white px-4 py-3 sm:px-6">
+                <button
+                    type="button"
+                    onClick={onClose}
+                    className={`${BTN_SECONDARY} ${BTN_SIZE_LG}`}
+                >
                     Close
+                </button>
+
+                <button
+                    type="button"
+                    onClick={handlePrint}
+                    disabled={allReturned}
+                    title={allReturned ? "All items on this bill were returned" : "Print this invoice"}
+                    className={`${BTN_PRIMARY} ${BTN_SIZE_LG}`}
+                >
+                    <Printer size={16} />
+                    Print Invoice
                 </button>
             </div>
         </Modal>
     );
 }
+
+
 
 function Modal({
     title,
