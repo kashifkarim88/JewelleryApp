@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ApiResult, Sale, SellerGroup, TodayItem, TodayStats } from "../types/salesHistory.types";
-import { todayString, soldItems } from "../utils/salesHistory.helpers";
+import { todayString, soldItems, toNumber } from "../utils/salesHistory.helpers";
 import { pageCount } from "../services/salesHistory.api";
 
 const TODAY_PAGE_SIZE = 100;
@@ -41,8 +41,13 @@ async function fetchTodayStats(signal: AbortSignal): Promise<TodayStats> {
 
     const perSeller = new Map<string, TodayItem[]>();
     let itemsToday = 0;
+    let paidToday = 0;
 
     for (const sale of bills.values()) {
+        // Money received on today's bills. Counted for every bill, even one
+        // whose items were all returned, because the payment was still taken.
+        paidToday += toNumber(sale.advancePaid);
+
         const name = sale.sellerName?.trim() || "No seller";
 
         for (const item of soldItems(sale)) {
@@ -62,7 +67,7 @@ async function fetchTodayStats(signal: AbortSignal): Promise<TodayStats> {
         (a, b) => b.items.length - a.items.length || a.name.localeCompare(b.name)
     );
 
-    return { itemsToday, sellers };
+    return { itemsToday, paidToday, sellers };
 }
 
 export function useTodayStats() {

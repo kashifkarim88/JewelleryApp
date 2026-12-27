@@ -5,10 +5,10 @@ import { PrintInvoice } from "../../PrintInvoice";
 import {
     Search, ChevronDown, ChevronUp, ChevronRight, CalendarDays, Gem, RefreshCw, Loader2, X,
     Package, Phone, Wallet, ReceiptText, UserRound, Scale, Coins, Hammer, Layers3, Pencil, Printer,
-    Trash2, MoreVertical, RotateCcw, PackageCheck, CalendarCheck, Users, Clock, Eye,
+    Trash2, MoreVertical, RotateCcw, PackageCheck, Users, Clock, Eye,
 } from "lucide-react";
 import type { Detail, Sale, SoldItem, TodayItem, TodayStats, SellerGroup, UpdateSalePayload } from "../types/salesHistory.types";
-import { money, numeric, isReturned, soldItems, dateText, timeText, todayString, itemTitle, itemCodeText, toNumber, saleToPrintData } from "../utils/salesHistory.helpers";
+import { money, numeric, isReturned, soldItems, dateText, timeText, itemTitle, itemCodeText, toNumber, saleToPrintData } from "../utils/salesHistory.helpers";
 import { BTN_PRIMARY, BTN_SECONDARY, BTN_DANGER, BTN_SIZE, BTN_SIZE_LG, INPUT_CLS, TH, FOCUS } from "../constants/salesHistory.styles";
 import type { BillForm, DetailForm, ItemForm, ItemFieldKey } from "../utils/editBill.helpers";
 import { buildForm, num, reqNum, toItemPayload, validatePayload } from "../utils/editBill.helpers";
@@ -56,8 +56,9 @@ export function PageHeader({
 /* COMPONENTS: sales stats card                                        */
 /*                                                                    */
 /* ONE card:                                                           */
-/*   - a compact row with "Total items sold" and "Items sold today"    */
-/*   - below it, today's items grouped by seller                       */
+/*   - a compact row with "Total items sold" and "Paid today"          */
+/*   - below it, today's items grouped by seller (with each seller's   */
+/*     total sales and the invoice number of every item)               */
 /*   - clicking an item opens a dialog with the full item/bill details */
 /* ------------------------------------------------------------------ */
 
@@ -94,7 +95,7 @@ export function SalesStatsBar({
     return (
         <>
             <section
-                aria-label="Items sold"
+                aria-label="Sales summary"
                 className="overflow-hidden rounded-2xl border border-white/80 bg-white/90 shadow-lg shadow-slate-200/50 backdrop-blur-sm"
             >
                 {/* Compact figures row */}
@@ -106,10 +107,10 @@ export function SalesStatsBar({
                         hint="All bills"
                     />
                     <StatFigure
-                        icon={<CalendarCheck size={16} />}
-                        label="Items sold today"
-                        value={today ? fmt(today.itemsToday) : "—"}
-                        hint={todayError ? "Couldn't refresh" : "Since midnight"}
+                        icon={<Wallet size={16} />}
+                        label="Paid today"
+                        value={today ? money(today.paidToday) : "—"}
+                        hint={todayError ? "Couldn't refresh" : "Today's bills"}
                         hintIsError={todayError}
                     />
                 </div>
@@ -148,12 +149,12 @@ function StatFigure({
             </span>
             <div className="min-w-0">
                 <p className="truncate text-xs font-medium text-slate-500">{label}</p>
-                <p className="flex items-baseline gap-2">
-                    <span className="text-xl font-semibold leading-tight tracking-tight text-slate-900">
+                <p className="flex min-w-0 items-baseline gap-2">
+                    <span className="truncate text-xl font-semibold leading-tight tracking-tight text-slate-900">
                         {value}
                     </span>
                     <span
-                        className={`hidden truncate text-[11px] sm:inline ${hintIsError ? "font-medium text-red-600" : "text-slate-400"}`}
+                        className={`hidden shrink-0 truncate text-[11px] sm:inline ${hintIsError ? "font-medium text-red-600" : "text-slate-400"}`}
                     >
                         {hint}
                     </span>
@@ -258,6 +259,13 @@ function SellerBlock({
     const initial = seller.name.charAt(0).toUpperCase() || "?";
     const listId = `seller-items-${seller.name.replace(/\W+/g, "-")}`;
 
+    // Total amount of the items this seller sold today (returned items are
+    // already excluded from `seller.items`).
+    const totalSales = useMemo(
+        () => seller.items.reduce((sum, entry) => sum + toNumber(entry.item.itemTotal), 0),
+        [seller.items]
+    );
+
     return (
         <li className="min-w-0 rounded-xl border border-slate-200 bg-white">
             <button
@@ -269,13 +277,21 @@ function SellerBlock({
             >
                 <span
                     aria-hidden="true"
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-xs font-semibold text-indigo-700"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-xs font-semibold text-indigo-700"
                 >
                     {initial}
                 </span>
-                <span className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-900">
-                    {seller.name}
+
+                <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold text-slate-900">
+                        {seller.name}
+                    </span>
+                    <span className="block truncate text-xs text-slate-500">
+                        Total sales{" "}
+                        <span className="font-semibold text-slate-800">{money(totalSales)}</span>
+                    </span>
                 </span>
+
                 <span className="shrink-0 rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-700">
                     {count.toLocaleString("en-PK")} {count === 1 ? "item" : "items"}
                 </span>
@@ -299,11 +315,20 @@ function SellerBlock({
                                     <span className="block truncate text-sm font-medium text-slate-800">
                                         {itemTitle(entry.item)}
                                     </span>
+
                                     <span className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
                                         <span className="truncate font-mono">{itemCodeText(entry.item)}</span>
                                         <span className="flex shrink-0 items-center gap-1">
                                             <Clock size={11} aria-hidden="true" />
                                             {timeText(entry.sale.createdAt)}
+                                        </span>
+                                    </span>
+
+                                    <span className="mt-0.5 flex items-center gap-1 text-xs text-slate-500">
+                                        <ReceiptText size={11} className="shrink-0" aria-hidden="true" />
+                                        <span className="shrink-0">Invoice</span>
+                                        <span className="truncate font-semibold text-slate-700">
+                                            {entry.sale.billSerialNumber}
                                         </span>
                                     </span>
                                 </span>
@@ -835,7 +860,7 @@ function ActionMenu({
     );
 }
 
-/** Same three controls, same order, for every record: Details · Print · More. */
+/** Row controls: Details · More (Edit / Delete). Printing is done from the bill view. */
 function RowActions({
     sale,
     isOpen,
@@ -1387,45 +1412,136 @@ function BillValue({
 }
 
 /* ------------------------------------------------------------------ */
-/* COMPONENTS: edit and delete popups                                 */
+/* COMPONENTS: bill view dialog (invoice preview + print)              */
 /* ------------------------------------------------------------------ */
 
-/* ------------------------------------------------------------------ */
-/* COMPONENTS: bill view dialog (view only, nothing is printed)        */
-/* ------------------------------------------------------------------ */
+/**
+ * Prints one DOM element, and nothing else on the page, through a hidden
+ * iframe. The iframe gets a copy of the element plus the page's stylesheets.
+ *
+ * The copy keeps its `id` and the iframe body gets the same class the page
+ * used to get while printing, so any existing print CSS keeps working and
+ * shows the invoice instead of hiding it. Printing from a separate frame also
+ * stops the `position: fixed` dialog from repeating on every printed page.
+ */
+function printElement(source: HTMLElement, title: string) {
+    const clone = source.cloneNode(true) as HTMLElement;
+    clone.classList.remove("shadow-lg"); // keep the id: print CSS targets it
 
-/** One diamond / stone / bead line under an item in the bill view. */
-function BillSubLine({ label, row }: { label: string; row: Detail }) {
-    const parts = [
-        row.name || label,
-        row.weight != null && row.weight !== "" ? `${numeric(row.weight)} g` : null,
-        row.quantity != null ? `Qty ${row.quantity}` : null,
-    ].filter(Boolean);
+    // A cloned <canvas> comes out blank, so swap each one for an image of it.
+    const sourceCanvases = source.querySelectorAll("canvas");
+    clone.querySelectorAll("canvas").forEach((canvas, index) => {
+        const original = sourceCanvases[index];
+        if (!original) return;
+        try {
+            const img = document.createElement("img");
+            img.src = original.toDataURL("image/png");
+            img.className = canvas.className;
+            img.style.cssText = canvas.style.cssText;
+            if (!img.style.width) img.style.width = `${original.clientWidth}px`;
+            if (!img.style.height) img.style.height = `${original.clientHeight}px`;
+            canvas.replaceWith(img);
+        } catch {
+            /* tainted canvas: leave it as it is */
+        }
+    });
 
-    return (
-        <li className="flex items-start justify-between gap-3 text-xs text-slate-500">
-            <span className="min-w-0 break-words">
-                <span className="font-medium text-slate-600">{label}:</span> {parts.join(" · ")}
-            </span>
-            <span className="shrink-0 font-medium text-slate-600">{money(row.price)}</span>
-        </li>
+    const iframe = document.createElement("iframe");
+    iframe.setAttribute("aria-hidden", "true");
+    iframe.tabIndex = -1;
+    Object.assign(iframe.style, {
+        position: "fixed",
+        right: "0",
+        bottom: "0",
+        width: "0",
+        height: "0",
+        border: "0",
+        visibility: "hidden",
+    });
+    document.body.appendChild(iframe);
+
+    const win = iframe.contentWindow;
+    const doc = iframe.contentDocument;
+    if (!win || !doc) {
+        iframe.remove();
+        return;
+    }
+
+    const styles = Array.from(
+        document.head.querySelectorAll('link[rel="stylesheet"], style')
+    )
+        .map((node) => node.outerHTML)
+        .join("");
+
+    const safeTitle = title.replace(/[<>&"]/g, "");
+
+    doc.open();
+    doc.write(
+        `<!doctype html><html class="${document.documentElement.className}"><head>` +
+        `<meta charset="utf-8"><base href="${document.baseURI}"><title>${safeTitle}</title>` +
+        `${styles}` +
+        `<style>
+            html,body{margin:0;padding:0;background:#fff}
+            @media print{
+                html,body{visibility:visible!important;height:auto!important;overflow:visible!important}
+                #sales-history-invoice-preview{display:block!important;visibility:visible!important;position:static!important;box-shadow:none!important}
+                #sales-history-invoice-preview *{visibility:visible!important}
+            }
+        </style>` +
+        `</head><body class="printing-sales-history-invoice">${clone.outerHTML}</body></html>`
     );
+    doc.close();
+
+    let started = false;
+    const cleanup = () => window.setTimeout(() => iframe.remove(), 500);
+
+    const start = async () => {
+        if (started) return;
+        started = true;
+        try {
+            await win.document.fonts?.ready;
+        } catch {
+            /* fonts API unavailable: print anyway */
+        }
+        win.addEventListener("afterprint", cleanup, { once: true });
+        win.focus();
+        win.print();
+        // Safety net in case `afterprint` never fires.
+        window.setTimeout(() => iframe.remove(), 120000);
+    };
+
+    if (doc.readyState === "complete") void start();
+    else win.addEventListener("load", () => void start(), { once: true });
 }
 
-
-
-export function BillViewDialog({ sale, onClose }: { sale: Sale; onClose: () => void }) {
+export function BillViewDialog({
+    sale,
+    onClose,
+}: {
+    sale: Sale;
+    onClose: () => void;
+}) {
     const printData = saleToPrintData(sale);
-    const allReturned = (sale.items?.length || 0) > 0 && soldItems(sale).length === 0;
+
+    const allReturned =
+        (sale.items?.length || 0) > 0 &&
+        soldItems(sale).length === 0;
 
     const handlePrint = () => {
         if (allReturned) return;
-        // Allow React to finish rendering the invoice before opening print.
-        window.requestAnimationFrame(() => window.print());
+
+        const preview = document.getElementById("sales-history-invoice-preview");
+        if (!preview) return;
+
+        printElement(preview, `Invoice ${sale.billSerialNumber}`);
     };
 
     return (
-        <Modal title={`Invoice ${sale.billSerialNumber}`} onClose={onClose} wide>
+        <Modal
+            title={`Invoice ${sale.billSerialNumber}`}
+            onClose={onClose}
+            wide
+        >
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 sm:px-6">
                 <div className="min-w-0">
                     <h2 className="truncate text-base font-semibold text-slate-900">
@@ -1447,9 +1563,11 @@ export function BillViewDialog({ sale, onClose }: { sale: Sale; onClose: () => v
                 </button>
             </div>
 
-            {/* Invoice preview with additional left and right padding */}
             <div className="min-h-0 flex-1 overflow-auto bg-slate-100 px-6 py-3 sm:px-8 sm:py-5">
-                <div className="mx-auto w-full max-w-[181mm] bg-white shadow-lg pl-5 pr-5">
+                <div
+                    id="sales-history-invoice-preview"
+                    className="mx-auto w-full max-w-[181mm] bg-white shadow-lg pl-4 pr-6 sm:pl-6 sm:pr-8"
+                >
                     <PrintInvoice
                         {...printData}
                         mode="preview"
@@ -1471,7 +1589,11 @@ export function BillViewDialog({ sale, onClose }: { sale: Sale; onClose: () => v
                     type="button"
                     onClick={handlePrint}
                     disabled={allReturned}
-                    title={allReturned ? "All items on this bill were returned" : "Print this invoice"}
+                    title={
+                        allReturned
+                            ? "All items on this bill were returned"
+                            : "Print this invoice"
+                    }
                     className={`${BTN_PRIMARY} ${BTN_SIZE_LG}`}
                 >
                     <Printer size={16} />
@@ -1482,7 +1604,9 @@ export function BillViewDialog({ sale, onClose }: { sale: Sale; onClose: () => v
     );
 }
 
-
+/* ------------------------------------------------------------------ */
+/* COMPONENTS: edit and delete popups                                 */
+/* ------------------------------------------------------------------ */
 
 function Modal({
     title,
@@ -1677,9 +1801,8 @@ export function ConfirmActionDialog({
 }
 
 /* ------------------------------------------------------------------ */
-/* EDIT BILL: form model, conversion helpers, validation               */
+/* EDIT BILL: small form controls                                      */
 /* ------------------------------------------------------------------ */
-
 
 function Field({
     label,

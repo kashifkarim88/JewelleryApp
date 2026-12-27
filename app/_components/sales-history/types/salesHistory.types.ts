@@ -135,5 +135,6 @@ export interface SellerGroup {
 /** Figures for the "today" part of the stats card. */
 export interface TodayStats {
     itemsToday: number;
+    paidToday: number;
     sellers: SellerGroup[];
 }
